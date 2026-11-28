@@ -830,15 +830,6 @@ export default function DashboardPage() {
       session.brandName || session.restaurantName.split(" — ")[0];
     const tablesVal = newOutletTables > 0 ? newOutletTables : 10;
 
-    const existingPin = ownerOutlets.find(
-      (o) => o.staff_pin && /^\d{6}$/.test(o.staff_pin),
-    )?.staff_pin;
-    const generatedFallbackPin = String(
-      Math.floor(100000 + Math.random() * 900000),
-    );
-    const resolvedStaffPin =
-      newOutletStaffPin || existingPin || generatedFallbackPin;
-
     const { data, error } = await supabase
       .from("restaurants")
       .insert([
@@ -849,7 +840,7 @@ export default function DashboardPage() {
           owner_phone: cleanPhone,
           total_tables: tablesVal,
           owner_pin: newOutletOwnerPin,
-          staff_pin: resolvedStaffPin,
+          staff_pin: newOutletStaffPin || null,
           outlet_mode: "multiple",
           outlet_label: cleanLabel,
           subscription_status: subInfo.status,
@@ -987,11 +978,6 @@ export default function DashboardPage() {
       session.brandName ||
       session.restaurantName.split(" — ")[0];
 
-    const fallbackRestorePin =
-      record.outlet.staff_pin && /^\d{6}$/.test(record.outlet.staff_pin)
-        ? record.outlet.staff_pin
-        : String(Math.floor(100000 + Math.random() * 900000));
-
     const { data: restoredRest, error: restErr } = await supabase
       .from("restaurants")
       .insert([
@@ -1002,7 +988,7 @@ export default function DashboardPage() {
           owner_phone: cleanPhone || null,
           total_tables: record.outlet.total_tables || 10,
           owner_pin: record.outlet.owner_pin || "123456",
-          staff_pin: fallbackRestorePin,
+          staff_pin: record.outlet.staff_pin || null,
           outlet_mode: record.outlet.outlet_mode || "multiple",
           outlet_label: record.outlet.outlet_label || null,
           subscription_status: subInfo.status,
@@ -3061,7 +3047,7 @@ export default function DashboardPage() {
                             </span>
                             {ord.customer_name && (
                               <span className="font-bold text-slate-700">
-- {ord.customer_name}
+                                • {ord.customer_name}
                               </span>
                             )}
                             {ord.invoice_number && (
@@ -3312,7 +3298,7 @@ export default function DashboardPage() {
                                       Table {ord.table_number}
                                     </span>
                                     <span className="font-bold text-slate-800">
-- {ord.customer_name || "Walk-in Guest"}
+                                      • {ord.customer_name || "Walk-in Guest"}
                                     </span>
                                     {ord.customer_phone && (
                                       <span className="text-slate-600 font-semibold">
