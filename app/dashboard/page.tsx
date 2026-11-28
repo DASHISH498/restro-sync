@@ -8,6 +8,7 @@ import {
   isRoleSessionActive,
   releaseRoleSessionIfOwner,
   clearLocalSessionToken,
+  stayLoggedInHere,
 } from "@/lib/roleSessionGuard";
 import {
   getMultiOutletCapabilities,
@@ -60,6 +61,9 @@ import {
   Percent,
   ChevronDown,
   ChevronUp,
+  Pencil,
+  CreditCard,
+  Split,
 } from "lucide-react";
 
 interface SessionData {
@@ -101,6 +105,15 @@ interface GstConfig {
   gstin: string;
 }
 
+interface OrderItemRecord {
+  id: string;
+  order_id?: string;
+  item_name: string;
+  quantity: number;
+  price: number;
+  notes?: string | null;
+}
+
 interface OrderRecord {
   id: string;
   restaurant_id?: string;
@@ -114,13 +127,7 @@ interface OrderRecord {
   invoice_number?: string | null;
   razorpay_payment_id?: string | null;
   created_at: string;
-  order_items: {
-    id: string;
-    item_name: string;
-    quantity: number;
-    price: number;
-    notes?: string | null;
-  }[];
+  order_items: OrderItemRecord[];
 }
 
 interface ArchivedOutletRecord {
@@ -138,10 +145,12 @@ interface MenuStockItem {
 }
 
 interface MergedBillItem {
+  key: string;
   item_name: string;
   price: number;
   quantity: number;
   notes: string[];
+  rowIds: string[];
 }
 
 interface UpgradePlanOption {
@@ -152,6 +161,8 @@ interface UpgradePlanOption {
   maxOutlets: number | null;
   tag: string;
 }
+
+type SettleMethod = "cash" | "upi" | "card" | "split";
 
 const ADMIN_WHATSAPP = "919079083101";
 const MALIK_VAULT_UNLOCKED_KEY = "restro_malik_vault_unlocked";
@@ -321,6 +332,9 @@ function computeBillTaxBreakdown(
       : Math.round((totalGstAmount - cgstAmount) * 100) / 100;
 
     const grandTotal = Math.round(savedTotal * 100) / 100;
+    const roundOffAmount =
+      Math.round((grandTotal - (cleanSubtotal + cgstAmount + sgstAmount)) * 100) /
+      100;
 
     return {
       subtotal: cleanSubtotal,
@@ -329,6 +343,7 @@ function computeBillTaxBreakdown(
       cgstAmount,
       sgstAmount,
       totalGstAmount,
+      roundOffAmount,
       grandTotal,
       hasAppliedTax: true,
     };
@@ -342,19 +357,24 @@ function computeBillTaxBreakdown(
       cgstAmount: 0,
       sgstAmount: 0,
       totalGstAmount: 0,
+      roundOffAmount: 0,
       grandTotal: cleanSubtotal,
       hasAppliedTax: false,
     };
   }
 
-  const cgstAmount = Math.round(((cleanSubtotal * cgstRate) / 100) * 100) / 100;
+  const rawCgst = (cleanSubtotal * cgstRate) / 100;
+  const rawSgst = (cleanSubtotal * sgstRate) / 100;
+  const cgstAmount = Math.round(rawCgst * 100) / 100;
   const sgstAmount = isEqualSplit
     ? cgstAmount
-    : Math.round(((cleanSubtotal * sgstRate) / 100) * 100) / 100;
-  const totalGstAmount =
-    Math.round(((cleanSubtotal * fallbackTotalRate) / 100) * 100) / 100;
-  const grandTotal =
-    Math.round((cleanSubtotal + totalGstAmount) * 100) / 100;
+    : Math.round(rawSgst * 100) / 100;
+  const totalGstAmount = Math.round((cgstAmount + sgstAmount) * 100) / 100;
+  const rawGrandTotal = cleanSubtotal + rawCgst + rawSgst;
+  const grandTotal = Math.round(rawGrandTotal * 100) / 100;
+  const roundOffAmount =
+    Math.round((grandTotal - (cleanSubtotal + cgstAmount + sgstAmount)) * 100) /
+    100;
 
   return {
     subtotal: cleanSubtotal,
@@ -363,9 +383,15 @@ function computeBillTaxBreakdown(
     cgstAmount,
     sgstAmount,
     totalGstAmount,
+    roundOffAmount,
     grandTotal,
     hasAppliedTax: totalGstAmount > 0,
   };
+}
+
+function isOnlineMethod(method?: string): boolean {
+  const m = (method || "").toLowerCase();
+  return m.includes("upi") || m.includes("card") || m.includes("online") || m.includes("split");
 }
 
 export default function DashboardPage() {
@@ -443,11 +469,25 @@ export default function DashboardPage() {
   const [removingOutletId, setRemovingOutletId] = useState<string | null>(null);
   const [removeOutletError, setRemoveOutletError] = useState("");
 
-  // Table Action Modal
+  // Table Action Modal + Item Edit + Split Payment State
   const [selectedTableModal, setSelectedTableModal] = useState<number | null>(
     null,
   );
   const [settling, setSettling] = useState(false);
+  const [editingItemKey, setEditingItemKey] = useState<string | null>(null);
+  const [editQty, setEditQty] = useState<string>("1");
+  const [editPrice, setEditPrice] = useState<string>("0");
+  const [editNote, setEditNote] = useState<string>("");
+  const [savingItemEdit, setSavingItemEdit] = useState(false);
+  const [itemEditError, setItemEditError] = useState<string | null>(null);
+
+  const [showSplitPanel, setShowSplitPanel] = useState(false);
+  const [splitOnlineAmount, setSplitOnlineAmount] = useState<string>("0");
+  const [splitCashAmount, setSplitCashAmount] = useState<string>("0");
+  const [splitOnlineChannel, setSplitOnlineChannel] = useState<"upi" | "card">(
+    "upi",
+  );
+  const [splitError, setSplitError] = useState<string | null>(null);
 
   // Quick Stock Toggle Modal
   const [showStockModal, setShowStockModal] = useState(false);
@@ -627,21 +667,21 @@ export default function DashboardPage() {
     if (!session?.restaurantId || session.role !== "owner") return;
 
     let cancelled = false;
+    const mountedAt = Date.now();
+    const STARTUP_GRACE_MS = 3000;
 
     const enforceSingleOwner = async () => {
+      if (cancelled) return;
+      if (Date.now() - mountedAt < STARTUP_GRACE_MS) return;
+
       const stillActive = await isRoleSessionActive(
         session.restaurantId,
         "owner",
       );
       if (!stillActive && !cancelled) {
-        localStorage.removeItem("restro_session");
-        localStorage.removeItem(MALIK_VAULT_UNLOCKED_KEY);
-        clearLocalSessionToken();
         setSessionReplaced(true);
       }
     };
-
-    enforceSingleOwner();
 
     const sessionChannel = supabase
       .channel(`owner-single-session-${session.restaurantId}`)
@@ -662,12 +702,14 @@ export default function DashboardPage() {
       )
       .subscribe();
 
-    const pollTimer = setInterval(enforceSingleOwner, 5000);
+    const initialTimer = setTimeout(enforceSingleOwner, STARTUP_GRACE_MS);
+    const pollTimer = setInterval(enforceSingleOwner, 6000);
 
     return () => {
       cancelled = true;
-      supabase.removeChannel(sessionChannel);
+      clearTimeout(initialTimer);
       clearInterval(pollTimer);
+      supabase.removeChannel(sessionChannel);
     };
   }, [session?.restaurantId, session?.role]);
 
@@ -939,6 +981,27 @@ export default function DashboardPage() {
   const currentOutletCount = Math.max(1, ownerOutlets.length);
   const isAtOutletLimit =
     maxAllowedOutlets !== null && currentOutletCount >= maxAllowedOutlets;
+
+  const closeTableModal = () => {
+    setSelectedTableModal(null);
+    setEditingItemKey(null);
+    setItemEditError(null);
+    setShowSplitPanel(false);
+    setSplitError(null);
+  };
+
+  const openTableModalFor = (tableNum: number, billTotal: number) => {
+    setSelectedTableModal(tableNum);
+    setEditingItemKey(null);
+    setItemEditError(null);
+    setShowSplitPanel(false);
+    setSplitError(null);
+    const halfOnline = Math.round((billTotal / 2) * 100) / 100;
+    const halfCash = Math.round((billTotal - halfOnline) * 100) / 100;
+    setSplitOnlineAmount(String(halfOnline));
+    setSplitCashAmount(String(halfCash));
+    setSplitOnlineChannel("upi");
+  };
 
   const handleOpenGstSettingsModal = () => {
     if (!session) return;
@@ -1432,9 +1495,135 @@ export default function DashboardPage() {
     router.push("/");
   };
 
+  const startEditingBillItem = (item: MergedBillItem) => {
+    setEditingItemKey(item.key);
+    setEditQty(String(item.quantity));
+    setEditPrice(String(item.price));
+    setEditNote(item.notes.join(", "));
+    setItemEditError(null);
+  };
+
+  const handleSaveEditedBillItem = async (
+    tableNum: number,
+    item: MergedBillItem,
+  ) => {
+    const nextQty = parseInt(editQty, 10);
+    const nextPrice = parseFloat(editPrice);
+
+    if (Number.isNaN(nextQty) || nextQty < 0) {
+      setItemEditError("Quantity 0 or greater enter karein.");
+      return;
+    }
+    if (Number.isNaN(nextPrice) || nextPrice < 0) {
+      setItemEditError("Valid price enter karein.");
+      return;
+    }
+
+    setSavingItemEdit(true);
+    setItemEditError(null);
+
+    const tableActiveOrders = orders.filter(
+      (o) => o.table_number === tableNum && o.status !== "completed",
+    );
+
+    const matchingRows: { id: string; orderId: string }[] = [];
+    tableActiveOrders.forEach((ord) => {
+      (ord.order_items || []).forEach((oi) => {
+        const k = `${(oi.item_name || "").trim().toLowerCase()}_${Number(oi.price)}`;
+        if (k === item.key && oi.id) {
+          matchingRows.push({ id: oi.id, orderId: ord.id });
+        }
+      });
+    });
+
+    if (matchingRows.length === 0) {
+      setSavingItemEdit(false);
+      setItemEditError("Order item record nahi mila.");
+      return;
+    }
+
+    if (nextQty === 0) {
+      await supabase
+        .from("order_items")
+        .delete()
+        .in(
+          "id",
+          matchingRows.map((r) => r.id),
+        );
+    } else {
+      const primary = matchingRows[0];
+      const extraIds = matchingRows.slice(1).map((r) => r.id);
+
+      await supabase
+        .from("order_items")
+        .update({
+          quantity: nextQty,
+          price: nextPrice,
+          notes: editNote.trim() || null,
+        })
+        .eq("id", primary.id);
+
+      if (extraIds.length > 0) {
+        await supabase.from("order_items").delete().in("id", extraIds);
+      }
+    }
+
+    const touchedOrderIds = Array.from(
+      new Set(matchingRows.map((r) => r.orderId)),
+    );
+
+    for (const ordId of touchedOrderIds) {
+      const { data: updatedItems } = await supabase
+        .from("order_items")
+        .select("quantity, price")
+        .eq("order_id", ordId);
+
+      const newSubtotal = (updatedItems || []).reduce(
+        (s, row) => s + Number(row.price) * Number(row.quantity),
+        0,
+      );
+      const newOrderTotal = computeBillTaxBreakdown(
+        newSubtotal,
+        gstConfig,
+      ).grandTotal;
+
+      await supabase
+        .from("orders")
+        .update({ total_amount: newOrderTotal })
+        .eq("id", ordId);
+    }
+
+    setSavingItemEdit(false);
+    setEditingItemKey(null);
+    await fetchDashboardData();
+  };
+
+  const handleSplitOnlineChange = (val: string, totalBill: number) => {
+    setSplitOnlineAmount(val);
+    setSplitError(null);
+    const parsed = parseFloat(val);
+    if (!Number.isNaN(parsed) && parsed >= 0) {
+      const clamped = Math.min(totalBill, Math.round(parsed * 100) / 100);
+      const remCash = Math.max(0, Math.round((totalBill - clamped) * 100) / 100);
+      setSplitCashAmount(String(remCash));
+    }
+  };
+
+  const handleSplitCashChange = (val: string, totalBill: number) => {
+    setSplitCashAmount(val);
+    setSplitError(null);
+    const parsed = parseFloat(val);
+    if (!Number.isNaN(parsed) && parsed >= 0) {
+      const clamped = Math.min(totalBill, Math.round(parsed * 100) / 100);
+      const remOnline =
+        Math.max(0, Math.round((totalBill - clamped) * 100) / 100);
+      setSplitOnlineAmount(String(remOnline));
+    }
+  };
+
   const printTableReceipt = (params: {
     tableNum: number;
-    method: "cash" | "upi";
+    paymentLabel: string;
     subtotalAmount: number;
     cgstAmount: number;
     sgstAmount: number;
@@ -1443,12 +1632,17 @@ export default function DashboardPage() {
     guestName?: string | null;
     guestPhone?: string | null;
     invoiceNumber?: string | null;
+    splitDetails?: {
+      onlineAmt: number;
+      cashAmt: number;
+      onlineChannel: "upi" | "card";
+    } | null;
   }) => {
     if (typeof window === "undefined" || !session) return;
 
     const {
       tableNum,
-      method,
+      paymentLabel,
       subtotalAmount,
       cgstAmount,
       sgstAmount,
@@ -1457,6 +1651,7 @@ export default function DashboardPage() {
       guestName,
       guestPhone,
       invoiceNumber,
+      splitDetails,
     } = params;
 
     const printedAt = new Date().toLocaleString("en-IN", {
@@ -1492,6 +1687,12 @@ export default function DashboardPage() {
             <td>SGST (${gstConfig.sgstRate}%)</td>
             <td style="text-align:right;">&#8377;${sgstAmount.toLocaleString("en-IN")}</td>
           </tr>
+        `
+      : "";
+
+    const splitBreakdownHtml = splitDetails
+      ? `
+          <div class="meta">Online (${splitDetails.onlineChannel.toUpperCase()}): &#8377;${splitDetails.onlineAmt.toLocaleString("en-IN")} | Cash: &#8377;${splitDetails.cashAmt.toLocaleString("en-IN")}</div>
         `
       : "";
 
@@ -1641,7 +1842,8 @@ export default function DashboardPage() {
             </table>
 
             <div class="center">
-              <div class="pay-mode">PAID BY ${method.toUpperCase()}</div>
+              <div class="pay-mode">PAID BY ${paymentLabel.toUpperCase()}</div>
+              ${splitBreakdownHtml}
               <div class="thanks">Thank You! Visit Again</div>
             </div>
           </div>
@@ -1665,36 +1867,19 @@ export default function DashboardPage() {
 
   const handleSettleTable = async (
     tableNum: number,
-    method: "cash" | "upi",
+    method: SettleMethod,
+    customSplit?: {
+      onlineAmt: number;
+      cashAmt: number;
+      onlineChannel: "upi" | "card";
+    },
   ) => {
     if (!session?.restaurantId || session.role !== "owner") return;
-    setSettling(true);
 
     const tableOrders = orders.filter(
       (o) => o.table_number === tableNum && o.status !== "completed",
     );
     const activeIds = tableOrders.map((o) => o.id);
-
-    const mergedItems: MergedBillItem[] = Object.values(
-      tableOrders.reduce<Record<string, MergedBillItem>>((acc, ord) => {
-        (ord.order_items || []).forEach((item) => {
-          const key = `${(item.item_name || "").trim().toLowerCase()}_${Number(item.price)}`;
-          if (!acc[key]) {
-            acc[key] = {
-              item_name: item.item_name,
-              price: Number(item.price),
-              quantity: 0,
-              notes: [],
-            };
-          }
-          acc[key].quantity += Number(item.quantity);
-          if (item.notes && !acc[key].notes.includes(item.notes)) {
-            acc[key].notes.push(item.notes);
-          }
-        });
-        return acc;
-      }, {}),
-    );
 
     const rawSubtotal = getItemsSubtotalForOrders(tableOrders);
     const rawSavedTotal = tableOrders.reduce(
@@ -1706,7 +1891,56 @@ export default function DashboardPage() {
       gstConfig,
       rawSavedTotal,
     );
+
+    if (method === "split") {
+      const oAmt = Math.max(0, Number(customSplit?.onlineAmt) || 0);
+      const cAmt = Math.max(0, Number(customSplit?.cashAmt) || 0);
+      const sumSplit = Math.round((oAmt + cAmt) * 100) / 100;
+      if (Math.abs(sumSplit - taxCalc.grandTotal) > 0.02) {
+        setSplitError(
+          `Online (₹${oAmt}) + Cash (₹${cAmt}) ka total bill ₹${taxCalc.grandTotal} ke barabar hona chahiye.`,
+        );
+        return;
+      }
+      setSplitError(null);
+    }
+
+    setSettling(true);
+
+    const mergedItems: MergedBillItem[] = Object.values(
+      tableOrders.reduce<Record<string, MergedBillItem>>((acc, ord) => {
+        (ord.order_items || []).forEach((item) => {
+          const key = `${(item.item_name || "").trim().toLowerCase()}_${Number(item.price)}`;
+          if (!acc[key]) {
+            acc[key] = {
+              key,
+              item_name: item.item_name,
+              price: Number(item.price),
+              quantity: 0,
+              notes: [],
+              rowIds: [],
+            };
+          }
+          acc[key].quantity += Number(item.quantity);
+          if (item.id) acc[key].rowIds.push(item.id);
+          if (item.notes && !acc[key].notes.includes(item.notes)) {
+            acc[key].notes.push(item.notes);
+          }
+        });
+        return acc;
+      }, {}),
+    );
+
     const firstOrder = tableOrders[0];
+    const storedPaymentMethod =
+      method === "split" && customSplit
+        ? `split (${customSplit.onlineChannel} ₹${customSplit.onlineAmt} + cash ₹${customSplit.cashAmt})`
+        : method;
+
+    const receiptPaymentLabel =
+      method === "split" && customSplit
+        ? `SPLIT (${customSplit.onlineChannel.toUpperCase()} ₹${customSplit.onlineAmt} + CASH ₹${customSplit.cashAmt})`
+        : method.toUpperCase();
 
     if (activeIds.length > 0) {
       if (
@@ -1719,7 +1953,7 @@ export default function DashboardPage() {
           .from("orders")
           .update({
             status: "completed",
-            payment_method: method,
+            payment_method: storedPaymentMethod,
             payment_status: "paid",
             total_amount: taxCalc.grandTotal,
           })
@@ -1729,7 +1963,7 @@ export default function DashboardPage() {
           .from("orders")
           .update({
             status: "completed",
-            payment_method: method,
+            payment_method: storedPaymentMethod,
             payment_status: "paid",
           })
           .in("id", activeIds);
@@ -1738,7 +1972,7 @@ export default function DashboardPage() {
 
     printTableReceipt({
       tableNum,
-      method,
+      paymentLabel: receiptPaymentLabel,
       subtotalAmount: taxCalc.subtotal,
       cgstAmount: taxCalc.cgstAmount,
       sgstAmount: taxCalc.sgstAmount,
@@ -1747,10 +1981,11 @@ export default function DashboardPage() {
       guestName: firstOrder?.customer_name,
       guestPhone: firstOrder?.customer_phone,
       invoiceNumber: firstOrder?.invoice_number,
+      splitDetails: method === "split" && customSplit ? customSplit : null,
     });
 
     setSettling(false);
-    setSelectedTableModal(null);
+    closeTableModal();
     fetchDashboardData();
   };
 
@@ -2021,7 +2256,7 @@ export default function DashboardPage() {
         .filter((o) => (o.payment_method || "").toLowerCase() === "cash")
         .reduce((sum, o) => sum + Number(o.total_amount), 0);
       const upiSale = outOrders
-        .filter((o) => (o.payment_method || "").toLowerCase() === "upi")
+        .filter((o) => isOnlineMethod(o.payment_method))
         .reduce((sum, o) => sum + Number(o.total_amount), 0);
 
       return {
@@ -2083,7 +2318,7 @@ export default function DashboardPage() {
     .filter((o) => (o.payment_method || "").toLowerCase() === "cash")
     .reduce((sum, o) => sum + Number(o.total_amount), 0);
   const malikDisplayUpi = scopedMalikOrders
-    .filter((o) => (o.payment_method || "").toLowerCase() === "upi")
+    .filter((o) => isOnlineMethod(o.payment_method))
     .reduce((sum, o) => sum + Number(o.total_amount), 0);
 
   // ==================== BRANCH MANAGER / SINGLE OUTLET METRICS ====================
@@ -2158,7 +2393,7 @@ export default function DashboardPage() {
     .filter((o) => (o.payment_method || "").toLowerCase() === "cash")
     .reduce((sum, o) => sum + Number(o.total_amount), 0);
   const filteredUpiSales = filteredSalesOrders
-    .filter((o) => (o.payment_method || "").toLowerCase() === "upi")
+    .filter((o) => isOnlineMethod(o.payment_method))
     .reduce((sum, o) => sum + Number(o.total_amount), 0);
 
   const occupiedTablesCount = new Set(activeOrders.map((o) => o.table_number))
@@ -2199,13 +2434,16 @@ export default function DashboardPage() {
         const key = `${(item.item_name || "").trim().toLowerCase()}_${Number(item.price)}`;
         if (!acc[key]) {
           acc[key] = {
+            key,
             item_name: item.item_name,
             price: Number(item.price),
             quantity: 0,
             notes: [],
+            rowIds: [],
           };
         }
         acc[key].quantity += Number(item.quantity);
+        if (item.id) acc[key].rowIds.push(item.id);
         if (item.notes && !acc[key].notes.includes(item.notes)) {
           acc[key].notes.push(item.notes);
         }
@@ -2222,14 +2460,14 @@ export default function DashboardPage() {
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 pb-16">
       <header className="bg-white border-b border-slate-200 sticky top-0 z-30">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap lg:flex-nowrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0 flex-1 lg:max-w-[440px]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
             <div className="bg-orange-600 text-white p-2 rounded-xl shadow-sm shrink-0">
               <UtensilsCrossed className="w-5 h-5" />
             </div>
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5 min-w-0">
-                <h1 className="text-sm sm:text-base font-extrabold text-slate-900 truncate">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <h1 className="text-sm sm:text-base font-extrabold text-slate-900">
                   {isMalikMode
                     ? session.brandName ||
                       session.restaurantName.split(" — ")[0]
@@ -2261,7 +2499,7 @@ export default function DashboardPage() {
                     : "GST OFF"}
                 </span>
               </div>
-              <p className="text-[11px] text-slate-500 truncate">
+              <p className="text-[11px] text-slate-500">
                 {isMalikMode
                   ? `${outletsForDisplay.length} Linked Outlet(s) • ${subInfo.selectedPlan}`
                   : `${session.city} • ${actualTablesCount} Tables • ${subInfo.selectedPlan}`}
@@ -2269,7 +2507,7 @@ export default function DashboardPage() {
             </div>
           </div>
 
-          <div className="flex items-center gap-1 flex-wrap lg:flex-nowrap lg:justify-end shrink-0">
+          <div className="flex items-center gap-1.5 flex-wrap">
             {isMalikMode ? (
               <>
                 <button
@@ -2286,14 +2524,14 @@ export default function DashboardPage() {
                     );
                     setShowDeletedOutletsModal(true);
                   }}
-                  className={`px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold flex items-center gap-1 border whitespace-nowrap shrink-0 transition ${
+                  className={`px-3 py-1.5 rounded-xl text-xs font-extrabold flex items-center gap-1.5 border whitespace-nowrap transition ${
                     multiCaps.canViewDeletedArchive
                       ? "bg-white hover:bg-slate-100 text-slate-800 border-slate-300"
                       : "bg-slate-100 text-slate-400 border-dashed border-slate-300"
                   }`}
                 >
                   <Trash2 className="w-3.5 h-3.5 text-red-600 shrink-0" />
-                  <span>Deleted ({archivedOutlets.length})</span>
+                  <span>Deleted Outlets ({archivedOutlets.length})</span>
                   {!multiCaps.canViewDeletedArchive && (
                     <Lock className="w-3 h-3 shrink-0" />
                   )}
@@ -2306,7 +2544,7 @@ export default function DashboardPage() {
                     setUpgradeModeTab("multiple");
                     setShowUpgradeModal(true);
                   }}
-                  className="bg-slate-900 hover:bg-slate-800 text-white px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold flex items-center gap-1 whitespace-nowrap shrink-0 transition"
+                  className="bg-slate-900 hover:bg-slate-800 text-white px-3 py-1.5 rounded-xl text-xs font-extrabold flex items-center gap-1.5 whitespace-nowrap transition"
                 >
                   <Crown className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                   <span>Upgrade Plan</span>
@@ -2315,7 +2553,7 @@ export default function DashboardPage() {
                 <button
                   type="button"
                   onClick={handleOpenAddOutletModal}
-                  className="bg-orange-600 hover:bg-orange-700 text-white px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold flex items-center gap-1 shadow-xs whitespace-nowrap shrink-0 transition"
+                  className="bg-orange-600 hover:bg-orange-700 text-white px-3 py-1.5 rounded-xl text-xs font-extrabold flex items-center gap-1.5 shadow-xs whitespace-nowrap transition"
                 >
                   <Plus className="w-3.5 h-3.5 shrink-0" />
                   <span>Add Outlet</span>
@@ -2325,19 +2563,19 @@ export default function DashboardPage() {
               <>
                 <Link
                   href={`/kitchen/${session.restaurantId}`}
-                  className="bg-slate-900 hover:bg-slate-800 text-white px-2.5 py-1.5 rounded-xl text-[11px] font-bold flex items-center gap-1 whitespace-nowrap shrink-0 transition"
+                  className="bg-slate-900 hover:bg-slate-800 text-white px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 whitespace-nowrap transition"
                 >
                   <ChefHat className="w-3.5 h-3.5 text-orange-400 shrink-0" />
-                  <span>KDS</span>
+                  <span>Kitchen Display (KDS)</span>
                 </Link>
 
                 <button
                   type="button"
                   onClick={handleOpenStockModal}
-                  className="bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 px-2.5 py-1.5 rounded-xl text-[11px] font-bold flex items-center gap-1 whitespace-nowrap shrink-0 transition"
+                  className="bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 whitespace-nowrap transition"
                 >
                   <PackageCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                  <span>Stock</span>
+                  <span>Stock Status</span>
                 </button>
 
                 {isOwner && (
@@ -2345,7 +2583,7 @@ export default function DashboardPage() {
                     <button
                       type="button"
                       onClick={handleOpenSalesModal}
-                      className="bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 px-2.5 py-1.5 rounded-xl text-[11px] font-bold flex items-center gap-1 whitespace-nowrap shrink-0 transition"
+                      className="bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 whitespace-nowrap transition"
                     >
                       <IndianRupee className="w-3.5 h-3.5 shrink-0" />
                       <span>Bills &amp; Sales</span>
@@ -2353,7 +2591,7 @@ export default function DashboardPage() {
 
                     <Link
                       href="/dashboard/qr"
-                      className="bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 px-2.5 py-1.5 rounded-xl text-[11px] font-bold flex items-center gap-1 whitespace-nowrap shrink-0 transition"
+                      className="bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 whitespace-nowrap transition"
                     >
                       <QrCode className="w-3.5 h-3.5 text-orange-600 shrink-0" />
                       <span>Table QRs</span>
@@ -2361,23 +2599,23 @@ export default function DashboardPage() {
 
                     <Link
                       href="/dashboard/menu"
-                      className="bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 px-2.5 py-1.5 rounded-xl text-[11px] font-bold flex items-center gap-1 whitespace-nowrap shrink-0 transition"
+                      className="bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 whitespace-nowrap transition"
                     >
                       <BookOpen className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                      <span>Menu</span>
+                      <span>Manage Menu</span>
                     </Link>
 
                     <button
                       type="button"
                       onClick={handleOpenPaymentSettings}
-                      className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold flex items-center gap-1 border whitespace-nowrap shrink-0 transition ${
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 border whitespace-nowrap transition ${
                         isPaymentConfigured
                           ? "bg-white hover:bg-slate-50 text-slate-700 border-slate-200"
                           : "bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-300"
                       }`}
                     >
                       <KeyRound className="w-3.5 h-3.5 text-purple-600 shrink-0" />
-                      <span>Payment</span>
+                      <span>Payment Setup</span>
                     </button>
                   </>
                 )}
@@ -2388,7 +2626,7 @@ export default function DashboardPage() {
               <button
                 type="button"
                 onClick={handleOpenGstSettingsModal}
-                className="bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold flex items-center gap-1 whitespace-nowrap shrink-0 transition"
+                className="bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 px-3 py-1.5 rounded-xl text-xs font-extrabold flex items-center gap-1.5 whitespace-nowrap transition"
               >
                 <Settings className="w-3.5 h-3.5 text-orange-600 shrink-0" />
                 <span>Settings</span>
@@ -2398,7 +2636,7 @@ export default function DashboardPage() {
             <button
               type="button"
               onClick={handleLogout}
-              className="bg-red-50 hover:bg-red-100 text-red-600 px-2.5 py-1.5 rounded-xl text-[11px] font-bold flex items-center gap-1 whitespace-nowrap shrink-0 transition"
+              className="bg-red-50 hover:bg-red-100 text-red-600 px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 whitespace-nowrap transition"
             >
               <LogOut className="w-3.5 h-3.5 shrink-0" />
               <span>Logout</span>
@@ -2784,8 +3022,7 @@ export default function DashboardPage() {
                 ) : (
                   <div className="divide-y divide-slate-100 border border-slate-200 rounded-2xl overflow-hidden">
                     {visibleMalikOrders.map((ord) => {
-                      const isUpi =
-                        (ord.payment_method || "").toLowerCase() === "upi";
+                      const isOnline = isOnlineMethod(ord.payment_method);
                       return (
                         <div
                           key={ord.id}
@@ -2858,12 +3095,12 @@ export default function DashboardPage() {
                             </span>
                             <span
                               className={`uppercase text-[10px] font-extrabold px-2.5 py-1 rounded-lg border ${
-                                isUpi
+                                isOnline
                                   ? "bg-blue-50 text-blue-700 border-blue-200"
                                   : "bg-emerald-50 text-emerald-700 border-emerald-200"
                               }`}
                             >
-                              {isUpi ? "UPI / Online" : "Cash"}
+                              {ord.payment_method || "Cash"}
                             </span>
                           </div>
                         </div>
@@ -3259,7 +3496,7 @@ export default function DashboardPage() {
                     <button
                       key={tableNum}
                       type="button"
-                      onClick={() => setSelectedTableModal(tableNum)}
+                      onClick={() => openTableModalFor(tableNum, tableTotal)}
                       className={`p-4 rounded-2xl border-2 text-left transition flex flex-col justify-between min-h-[125px] cursor-pointer hover:shadow-md ${
                         hasReady
                           ? "bg-emerald-50/80 border-emerald-500 shadow-sm"
@@ -3478,7 +3715,7 @@ export default function DashboardPage() {
                           </span>
                           <span
                             className={`uppercase text-[9px] sm:text-[10px] font-extrabold px-2 py-0.5 rounded ${
-                              (ord.payment_method || "").toLowerCase() === "upi"
+                              isOnlineMethod(ord.payment_method)
                                 ? "bg-blue-50 text-blue-700"
                                 : "bg-emerald-50 text-emerald-700"
                             }`}
@@ -3679,7 +3916,7 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {/* Malik-Only Deleted Outlets Archive Modal (6 Months+ Archive, Yearly+ Restore) */}
+      {/* Malik-Only Deleted Outlets Archive Modal */}
       {isMalikMode &&
         showDeletedOutletsModal &&
         multiCaps.canViewDeletedArchive &&
@@ -3707,7 +3944,7 @@ export default function DashboardPage() {
             .filter((o) => (o.payment_method || "").toLowerCase() === "cash")
             .reduce((sum, o) => sum + Number(o.total_amount), 0);
           const archivedUpiSale = archivedSourceOrders
-            .filter((o) => (o.payment_method || "").toLowerCase() === "upi")
+            .filter((o) => isOnlineMethod(o.payment_method))
             .reduce((sum, o) => sum + Number(o.total_amount), 0);
 
           return (
@@ -4480,8 +4717,8 @@ export default function DashboardPage() {
 
               <div className="bg-slate-50 border border-slate-200 p-3 rounded-2xl">
                 <p className="text-[11px] font-bold text-slate-600 flex items-center gap-1">
-                  <Smartphone className="w-3.5 h-3.5 text-blue-600" /> UPI /
-                  Online
+                  <Smartphone className="w-3.5 h-3.5 text-blue-600" /> Online /
+                  Split
                 </p>
                 <p className="text-base sm:text-xl font-extrabold text-slate-900 mt-0.5">
                   ₹{filteredUpiSales.toLocaleString("en-IN")}
@@ -4576,8 +4813,7 @@ export default function DashboardPage() {
                           <div className="flex items-center gap-1">
                             <span
                               className={`uppercase text-[9px] font-extrabold px-2 py-0.5 rounded-md ${
-                                (ord.payment_method || "").toLowerCase() ===
-                                "upi"
+                                isOnlineMethod(ord.payment_method)
                                   ? "bg-blue-50 text-blue-700"
                                   : "bg-emerald-50 text-emerald-700"
                               }`}
@@ -4674,6 +4910,17 @@ export default function DashboardPage() {
                               </div>
                             )}
 
+                            {Math.abs(rowTax.roundOffAmount) >= 0.01 && (
+                              <div className="flex justify-between text-slate-500">
+                                <span>Round-Off</span>
+                                <span className="font-bold">
+                                  {rowTax.roundOffAmount > 0
+                                    ? `+₹${rowTax.roundOffAmount.toFixed(2)}`
+                                    : `-₹${Math.abs(rowTax.roundOffAmount).toFixed(2)}`}
+                                </span>
+                              </div>
+                            )}
+
                             <div className="flex justify-between text-xs font-extrabold text-slate-900 pt-1.5 border-t border-slate-100">
                               <span>Grand Total</span>
                               <span>
@@ -4695,14 +4942,15 @@ export default function DashboardPage() {
         </div>
       )}
 
+      {/* Table Bill Modal (With Item Edit + Cash/UPI/Card/Split Payment) */}
       {selectedTableModal !== null && (
         <div
-          onClick={() => setSelectedTableModal(null)}
+          onClick={closeTableModal}
           className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 z-[999]"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-3xl max-w-md w-full p-5 sm:p-6 shadow-2xl max-h-[85vh] flex flex-col overflow-hidden"
+            className="bg-white rounded-3xl max-w-md w-full p-5 sm:p-6 shadow-2xl max-h-[88vh] flex flex-col overflow-hidden"
           >
             <div className="flex items-center justify-between pb-3 border-b border-slate-200 shrink-0">
               <div>
@@ -4716,7 +4964,7 @@ export default function DashboardPage() {
               </div>
               <button
                 type="button"
-                onClick={() => setSelectedTableModal(null)}
+                onClick={closeTableModal}
                 className="text-xs font-bold text-slate-500 hover:text-slate-800 px-2.5 py-1 rounded-lg bg-slate-100"
               >
                 Close
@@ -4739,7 +4987,7 @@ export default function DashboardPage() {
               </div>
             ) : (
               <div className="py-4 space-y-4 overflow-y-auto overscroll-contain flex-1">
-                <div className="bg-orange-50/70 border border-orange-200 rounded-2xl p-3.5 space-y-2">
+                <div className="bg-orange-50/70 border border-orange-200 rounded-2xl p-3.5 space-y-2.5">
                   <div className="flex items-center justify-between border-b border-orange-200/70 pb-1.5">
                     <span className="text-[11px] font-extrabold uppercase tracking-wider text-orange-800">
                       Consolidated Table Bill
@@ -4753,28 +5001,128 @@ export default function DashboardPage() {
                     </span>
                   </div>
 
-                  <div className="space-y-1.5">
-                    {consolidatedTableItems.map((item, idx) => (
-                      <div
-                        key={idx}
-                        className="flex items-center justify-between text-xs text-slate-800"
-                      >
-                        <span>
-                          <strong className="text-slate-900">
-                            {item.quantity}×
-                          </strong>{" "}
-                          {item.item_name}
-                          {item.notes.length > 0 && (
-                            <span className="text-[11px] text-orange-600 ml-1">
-                              ({item.notes.join(", ")})
-                            </span>
+                  <div className="space-y-2">
+                    {consolidatedTableItems.map((item) => {
+                      const isEditing = editingItemKey === item.key;
+
+                      return (
+                        <div
+                          key={item.key}
+                          className="bg-white/80 rounded-xl p-2 border border-orange-200/50 space-y-2"
+                        >
+                          <div className="flex items-center justify-between gap-2 text-xs text-slate-800">
+                            <div className="min-w-0 flex-1">
+                              <span>
+                                <strong className="text-slate-900">
+                                  {item.quantity}×
+                                </strong>{" "}
+                                {item.item_name}
+                                <span className="text-[11px] text-slate-400 ml-1">
+                                  (@ ₹{item.price})
+                                </span>
+                                {item.notes.length > 0 && (
+                                  <span className="text-[11px] text-orange-600 ml-1">
+                                    ({item.notes.join(", ")})
+                                  </span>
+                                )}
+                              </span>
+                            </div>
+
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <span className="font-extrabold text-slate-900">
+                                ₹{item.price * item.quantity}
+                              </span>
+                              {isOwner && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    isEditing
+                                      ? setEditingItemKey(null)
+                                      : startEditingBillItem(item)
+                                  }
+                                  className="p-1.5 rounded-lg bg-slate-100 hover:bg-orange-100 text-slate-700 hover:text-orange-700 transition"
+                                  title="Edit item qty / price"
+                                >
+                                  <Pencil className="w-3 h-3" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          {isEditing && (
+                            <div className="pt-2 border-t border-slate-100 space-y-2 text-xs">
+                              <div className="grid grid-cols-2 gap-2">
+                                <div>
+                                  <label className="block text-[10px] font-bold text-slate-600 mb-0.5">
+                                    Qty (0 = Remove)
+                                  </label>
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    value={editQty}
+                                    onChange={(e) => setEditQty(e.target.value)}
+                                    className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs font-bold outline-none focus:border-orange-500"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-[10px] font-bold text-slate-600 mb-0.5">
+                                    Unit Price (₹)
+                                  </label>
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    step="0.5"
+                                    value={editPrice}
+                                    onChange={(e) =>
+                                      setEditPrice(e.target.value)
+                                    }
+                                    className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs font-bold outline-none focus:border-orange-500"
+                                  />
+                                </div>
+                              </div>
+
+                              <input
+                                type="text"
+                                value={editNote}
+                                onChange={(e) => setEditNote(e.target.value)}
+                                placeholder="Item note (optional)..."
+                                className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg text-[11px] outline-none focus:border-orange-500"
+                              />
+
+                              {itemEditError && (
+                                <p className="text-[11px] font-bold text-red-600">
+                                  {itemEditError}
+                                </p>
+                              )}
+
+                              <div className="flex items-center justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={savingItemEdit}
+                                  onClick={() => setEditingItemKey(null)}
+                                  className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-bold text-[11px]"
+                                >
+                                  Cancel
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={savingItemEdit}
+                                  onClick={() =>
+                                    handleSaveEditedBillItem(
+                                      selectedTableModal,
+                                      item,
+                                    )
+                                  }
+                                  className="px-3 py-1 rounded-lg bg-orange-600 hover:bg-orange-700 disabled:opacity-50 text-white font-extrabold text-[11px]"
+                                >
+                                  {savingItemEdit ? "Saving..." : "Save Item ✓"}
+                                </button>
+                              </div>
+                            </div>
                           )}
-                        </span>
-                        <span className="font-extrabold text-slate-900">
-                          ₹{item.price * item.quantity}
-                        </span>
-                      </div>
-                    ))}
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -4863,7 +5211,7 @@ export default function DashboardPage() {
             )}
 
             {modalTableOrders.length > 0 && (
-              <div className="pt-3 border-t border-slate-200 space-y-2 shrink-0">
+              <div className="pt-3 border-t border-slate-200 space-y-2.5 shrink-0">
                 {gstConfig.gstEnabled && (
                   <>
                     <div className="flex items-center justify-between text-xs text-slate-600">
@@ -4910,27 +5258,166 @@ export default function DashboardPage() {
                     </button>
                   </div>
                 ) : (
-                  <div className="grid grid-cols-2 gap-2.5 pt-1">
-                    <button
-                      type="button"
-                      disabled={settling}
-                      onClick={() =>
-                        handleSettleTable(selectedTableModal, "cash")
-                      }
-                      className="bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold py-3 rounded-xl text-xs transition"
-                    >
-                      Settle Cash ₹{modalTableTotal}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={settling}
-                      onClick={() =>
-                        handleSettleTable(selectedTableModal, "upi")
-                      }
-                      className="bg-slate-900 hover:bg-slate-800 text-white font-extrabold py-3 rounded-xl text-xs transition"
-                    >
-                      Settle UPI ₹{modalTableTotal}
-                    </button>
+                  <div className="space-y-2 pt-1">
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        disabled={settling}
+                        onClick={() =>
+                          handleSettleTable(selectedTableModal, "cash")
+                        }
+                        className="bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold py-2.5 rounded-xl text-xs transition flex items-center justify-center gap-1"
+                      >
+                        <Banknote className="w-3.5 h-3.5" />
+                        <span>Cash ₹{modalTableTotal}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={settling}
+                        onClick={() =>
+                          handleSettleTable(selectedTableModal, "upi")
+                        }
+                        className="bg-slate-900 hover:bg-slate-800 text-white font-extrabold py-2.5 rounded-xl text-xs transition flex items-center justify-center gap-1"
+                      >
+                        <Smartphone className="w-3.5 h-3.5" />
+                        <span>UPI ₹{modalTableTotal}</span>
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        disabled={settling}
+                        onClick={() =>
+                          handleSettleTable(selectedTableModal, "card")
+                        }
+                        className="bg-blue-600 hover:bg-blue-700 text-white font-extrabold py-2.5 rounded-xl text-xs transition flex items-center justify-center gap-1"
+                      >
+                        <CreditCard className="w-3.5 h-3.5" />
+                        <span>Card ₹{modalTableTotal}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={settling}
+                        onClick={() => {
+                          const nextOpen = !showSplitPanel;
+                          setShowSplitPanel(nextOpen);
+                          setSplitError(null);
+                          if (nextOpen) {
+                            const halfO =
+                              Math.round((modalTableTotal / 2) * 100) / 100;
+                            const halfC =
+                              Math.round((modalTableTotal - halfO) * 100) /
+                              100;
+                            setSplitOnlineAmount(String(halfO));
+                            setSplitCashAmount(String(halfC));
+                          }
+                        }}
+                        className={`font-extrabold py-2.5 rounded-xl text-xs transition flex items-center justify-center gap-1 border ${
+                          showSplitPanel
+                            ? "bg-orange-600 text-white border-orange-600"
+                            : "bg-orange-50 hover:bg-orange-100 text-orange-800 border-orange-300"
+                        }`}
+                      >
+                        <Split className="w-3.5 h-3.5" />
+                        <span>Split (Half+Half)</span>
+                      </button>
+                    </div>
+
+                    {showSplitPanel && (
+                      <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3 space-y-2.5 text-xs">
+                        <div className="flex items-center justify-between">
+                          <span className="font-extrabold text-slate-800">
+                            Split Payment (Online + Cash)
+                          </span>
+                          <div className="flex items-center gap-1">
+                            {(["upi", "card"] as const).map((ch) => (
+                              <button
+                                key={ch}
+                                type="button"
+                                onClick={() => setSplitOnlineChannel(ch)}
+                                className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase border ${
+                                  splitOnlineChannel === ch
+                                    ? "bg-slate-900 text-white border-slate-900"
+                                    : "bg-white text-slate-600 border-slate-200"
+                                }`}
+                              >
+                                {ch}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className="block text-[10px] font-bold text-blue-700 mb-0.5">
+                              Online ({splitOnlineChannel.toUpperCase()}) ₹
+                            </label>
+                            <input
+                              type="number"
+                              min={0}
+                              step="0.5"
+                              value={splitOnlineAmount}
+                              onChange={(e) =>
+                                handleSplitOnlineChange(
+                                  e.target.value,
+                                  modalTableTotal,
+                                )
+                              }
+                              className="w-full px-2.5 py-1.5 bg-white border border-blue-300 rounded-lg text-xs font-extrabold outline-none"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="block text-[10px] font-bold text-emerald-700 mb-0.5">
+                              Offline (Cash) ₹
+                            </label>
+                            <input
+                              type="number"
+                              min={0}
+                              step="0.5"
+                              value={splitCashAmount}
+                              onChange={(e) =>
+                                handleSplitCashChange(
+                                  e.target.value,
+                                  modalTableTotal,
+                                )
+                              }
+                              className="w-full px-2.5 py-1.5 bg-white border border-emerald-300 rounded-lg text-xs font-extrabold outline-none"
+                            />
+                          </div>
+                        </div>
+
+                        {splitError && (
+                          <p className="text-[11px] font-bold text-red-600">
+                            {splitError}
+                          </p>
+                        )}
+
+                        <button
+                          type="button"
+                          disabled={settling}
+                          onClick={() =>
+                            handleSettleTable(selectedTableModal, "split", {
+                              onlineAmt: parseFloat(splitOnlineAmount) || 0,
+                              cashAmt: parseFloat(splitCashAmount) || 0,
+                              onlineChannel: splitOnlineChannel,
+                            })
+                          }
+                          className="w-full bg-orange-600 hover:bg-orange-700 disabled:opacity-50 text-white font-extrabold py-2.5 rounded-xl text-xs transition"
+                        >
+                          {settling
+                            ? "Settling Split Bill..."
+                            : `Confirm Split (₹${
+                                parseFloat(splitOnlineAmount) || 0
+                              } Online + ₹${
+                                parseFloat(splitCashAmount) || 0
+                              } Cash)`}
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -5034,7 +5521,19 @@ export default function DashboardPage() {
       <SessionReplacedDialog
         open={sessionReplaced}
         role="owner"
-        onComplete={() => {
+        onStayLoggedIn={async () => {
+          if (!session?.restaurantId) return;
+          await stayLoggedInHere(session.restaurantId, "owner");
+          setSessionReplaced(false);
+          fetchDashboardData();
+        }}
+        onComplete={async () => {
+          if (session?.restaurantId) {
+            await releaseRoleSessionIfOwner(session.restaurantId, "owner");
+          }
+          localStorage.removeItem("restro_session");
+          localStorage.removeItem(MALIK_VAULT_UNLOCKED_KEY);
+          clearLocalSessionToken(session?.restaurantId, "owner");
           window.location.replace("/");
         }}
       />

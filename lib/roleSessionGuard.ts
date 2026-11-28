@@ -4,7 +4,11 @@ import { supabase } from '@/lib/supabase';
 
 export type SessionRole = 'owner' | 'staff';
 
-const TOKEN_STORAGE_KEY = 'restro_role_session_token';
+const LEGACY_TOKEN_KEY = 'restro_role_session_token';
+
+function getTokenStorageKey(restaurantId: string, role: SessionRole): string {
+  return `restro_role_session_token_${restaurantId}_${role}`;
+}
 
 function generateSessionToken(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -13,17 +17,45 @@ function generateSessionToken(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
 }
 
-export function getLocalSessionToken(): string | null {
+export function getLocalSessionToken(
+  restaurantId?: string,
+  role: SessionRole = 'owner'
+): string | null {
   try {
-    return localStorage.getItem(TOKEN_STORAGE_KEY);
+    if (restaurantId) {
+      const scoped = localStorage.getItem(getTokenStorageKey(restaurantId, role));
+      if (scoped) return scoped;
+    }
+    return localStorage.getItem(LEGACY_TOKEN_KEY);
   } catch {
     return null;
   }
 }
 
-export function clearLocalSessionToken(): void {
+export function setLocalSessionToken(
+  token: string,
+  restaurantId?: string,
+  role: SessionRole = 'owner'
+): void {
   try {
-    localStorage.removeItem(TOKEN_STORAGE_KEY);
+    localStorage.setItem(LEGACY_TOKEN_KEY, token);
+    if (restaurantId) {
+      localStorage.setItem(getTokenStorageKey(restaurantId, role), token);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function clearLocalSessionToken(
+  restaurantId?: string,
+  role: SessionRole = 'owner'
+): void {
+  try {
+    if (restaurantId) {
+      localStorage.removeItem(getTokenStorageKey(restaurantId, role));
+    }
+    localStorage.removeItem(LEGACY_TOKEN_KEY);
   } catch {
     // Ignore storage errors
   }
@@ -38,7 +70,7 @@ export async function claimSingleRoleSession(
   role: SessionRole
 ): Promise<string> {
   const token = generateSessionToken();
-  localStorage.setItem(TOKEN_STORAGE_KEY, token);
+  setLocalSessionToken(token, restaurantId, role);
 
   await supabase.from('active_role_sessions').upsert(
     {
@@ -54,15 +86,28 @@ export async function claimSingleRoleSession(
 }
 
 /**
+ * Re-claims the active session slot for the current browser/device,
+ * making this session the sole active one and invalidating any other session.
+ */
+export async function stayLoggedInHere(
+  restaurantId: string,
+  role: SessionRole
+): Promise<string> {
+  return claimSingleRoleSession(restaurantId, role);
+}
+
+/**
  * Checks if this browser/device still holds the active session_token for (restaurantId, role).
- * Returns false if another device logged in with the same role.
+ * Returns false only when a different session_token is actively recorded in DB.
  */
 export async function isRoleSessionActive(
   restaurantId: string,
   role: SessionRole
 ): Promise<boolean> {
-  const localToken = getLocalSessionToken();
-  if (!localToken) return false;
+  const localToken = getLocalSessionToken(restaurantId, role);
+  if (!localToken) {
+    return true;
+  }
 
   const { data, error } = await supabase
     .from('active_role_sessions')
@@ -71,7 +116,11 @@ export async function isRoleSessionActive(
     .eq('role', role)
     .maybeSingle();
 
-  if (error || !data) {
+  if (error) {
+    return true;
+  }
+
+  if (!data || !data.session_token) {
     return true;
   }
 
@@ -85,8 +134,8 @@ export async function releaseRoleSessionIfOwner(
   restaurantId: string,
   role: SessionRole
 ): Promise<void> {
-  const localToken = getLocalSessionToken();
-  clearLocalSessionToken();
+  const localToken = getLocalSessionToken(restaurantId, role);
+  clearLocalSessionToken(restaurantId, role);
 
   if (!localToken) return;
 
