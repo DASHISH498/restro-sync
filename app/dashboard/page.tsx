@@ -2223,13 +2223,13 @@ export default function DashboardPage() {
     <div className="min-h-screen bg-slate-50 text-slate-900 pb-16">
       <header className="bg-white border-b border-slate-200 sticky top-0 z-30">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap lg:flex-nowrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0 flex-1 lg:max-w-[440px]">
             <div className="bg-orange-600 text-white p-2 rounded-xl shadow-sm shrink-0">
               <UtensilsCrossed className="w-5 h-5" />
             </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <h1 className="text-sm sm:text-base font-extrabold text-slate-900 truncate max-w-[200px] sm:max-w-[240px]">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <h1 className="text-sm sm:text-base font-extrabold text-slate-900 truncate">
                   {isMalikMode
                     ? session.brandName ||
                       session.restaurantName.split(" — ")[0]
@@ -2269,7 +2269,7 @@ export default function DashboardPage() {
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 flex-wrap lg:flex-nowrap lg:justify-end">
+          <div className="flex items-center gap-1 flex-wrap lg:flex-nowrap lg:justify-end shrink-0">
             {isMalikMode ? (
               <>
                 <button
@@ -2286,7 +2286,7 @@ export default function DashboardPage() {
                     );
                     setShowDeletedOutletsModal(true);
                   }}
-                  className={`px-3 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 border whitespace-nowrap shrink-0 transition ${
+                  className={`px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold flex items-center gap-1 border whitespace-nowrap shrink-0 transition ${
                     multiCaps.canViewDeletedArchive
                       ? "bg-white hover:bg-slate-100 text-slate-800 border-slate-300"
                       : "bg-slate-100 text-slate-400 border-dashed border-slate-300"
@@ -2306,7 +2306,7 @@ export default function DashboardPage() {
                     setUpgradeModeTab("multiple");
                     setShowUpgradeModal(true);
                   }}
-                  className="bg-slate-900 hover:bg-slate-800 text-white px-3 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
+                  className="bg-slate-900 hover:bg-slate-800 text-white px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold flex items-center gap-1 whitespace-nowrap shrink-0 transition"
                 >
                   <Crown className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                   <span>Upgrade Plan</span>
@@ -2315,7 +2315,7 @@ export default function DashboardPage() {
                 <button
                   type="button"
                   onClick={handleOpenAddOutletModal}
-                  className="bg-orange-600 hover:bg-orange-700 text-white px-3 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 shadow-xs whitespace-nowrap shrink-0 transition"
+                  className="bg-orange-600 hover:bg-orange-700 text-white px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold flex items-center gap-1 shadow-xs whitespace-nowrap shrink-0 transition"
                 >
                   <Plus className="w-3.5 h-3.5 shrink-0" />
                   <span>Add Outlet</span>
@@ -2325,19 +2325,19 @@ export default function DashboardPage() {
               <>
                 <Link
                   href={`/kitchen/${session.restaurantId}`}
-                  className="bg-slate-900 hover:bg-slate-800 text-white px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
+                  className="bg-slate-900 hover:bg-slate-800 text-white px-2.5 py-1.5 rounded-xl text-[11px] font-bold flex items-center gap-1 whitespace-nowrap shrink-0 transition"
                 >
                   <ChefHat className="w-3.5 h-3.5 text-orange-400 shrink-0" />
-                  <span>Kitchen Display (KDS)</span>
+                  <span>KDS</span>
                 </Link>
 
                 <button
                   type="button"
                   onClick={handleOpenStockModal}
-                  className="bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
+                  className="bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 px-2.5 py-1.5 rounded-xl text-[11px] font-bold flex items-center gap-1 whitespace-nowrap shrink-0 transition"
                 >
                   <PackageCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                  <span>Stock Status</span>
+                  <span>Stock</span>
                 </button>
 
                 {isOwner && (
@@ -2345,7 +2345,7 @@ export default function DashboardPage() {
                     <button
                       type="button"
                       onClick={handleOpenSalesModal}
-                      className="bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
+                      className="bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 px-2.5 py-1.5 rounded-xl text-[11px] font-bold flex items-center gap-1 whitespace-nowrap shrink-0 transition"
                     >
                       <IndianRupee className="w-3.5 h-3.5 shrink-0" />
                       <span>Bills &amp; Sales</span>
@@ -2353,7 +2353,7 @@ export default function DashboardPage() {
 
                     <Link
                       href="/dashboard/qr"
-                      className="bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
+                      className="bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 px-2.5 py-1.5 rounded-xl text-[11px] font-bold flex items-center gap-1 whitespace-nowrap shrink-0 transition"
                     >
                       <QrCode className="w-3.5 h-3.5 text-orange-600 shrink-0" />
                       <span>Table QRs</span>
@@ -2361,23 +2361,23 @@ export default function DashboardPage() {
 
                     <Link
                       href="/dashboard/menu"
-                      className="bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
+                      className="bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 px-2.5 py-1.5 rounded-xl text-[11px] font-bold flex items-center gap-1 whitespace-nowrap shrink-0 transition"
                     >
                       <BookOpen className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                      <span>Manage Menu</span>
+                      <span>Menu</span>
                     </Link>
 
                     <button
                       type="button"
                       onClick={handleOpenPaymentSettings}
-                      className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 border whitespace-nowrap shrink-0 transition ${
+                      className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold flex items-center gap-1 border whitespace-nowrap shrink-0 transition ${
                         isPaymentConfigured
                           ? "bg-white hover:bg-slate-50 text-slate-700 border-slate-200"
                           : "bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-300"
                       }`}
                     >
                       <KeyRound className="w-3.5 h-3.5 text-purple-600 shrink-0" />
-                      <span>Payment Setup</span>
+                      <span>Payment</span>
                     </button>
                   </>
                 )}
@@ -2388,7 +2388,7 @@ export default function DashboardPage() {
               <button
                 type="button"
                 onClick={handleOpenGstSettingsModal}
-                className="bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 px-3 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
+                className="bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold flex items-center gap-1 whitespace-nowrap shrink-0 transition"
               >
                 <Settings className="w-3.5 h-3.5 text-orange-600 shrink-0" />
                 <span>Settings</span>
@@ -2398,7 +2398,7 @@ export default function DashboardPage() {
             <button
               type="button"
               onClick={handleLogout}
-              className="bg-red-50 hover:bg-red-100 text-red-600 px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
+              className="bg-red-50 hover:bg-red-100 text-red-600 px-2.5 py-1.5 rounded-xl text-[11px] font-bold flex items-center gap-1 whitespace-nowrap shrink-0 transition"
             >
               <LogOut className="w-3.5 h-3.5 shrink-0" />
               <span>Logout</span>
