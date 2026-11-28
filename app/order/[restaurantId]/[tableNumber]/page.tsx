@@ -36,6 +36,19 @@ interface RestaurantInfo {
   upi_id?: string | null;
   bank_account_name?: string | null;
   razorpay_key_id?: string | null;
+  gst_enabled?: boolean | null;
+  gst_rate?: number | null;
+  cgst_rate?: number | null;
+  sgst_rate?: number | null;
+  gstin?: string | null;
+}
+
+interface GstConfig {
+  gstEnabled: boolean;
+  gstRate: number;
+  cgstRate: number;
+  sgstRate: number;
+  gstin: string;
 }
 
 interface MenuItem {
@@ -86,6 +99,47 @@ function getShortBillNumber(orderId: string): string {
   return `BILL-${orderId.slice(0, 6).toUpperCase()}`;
 }
 
+function getGstStorageKey(restaurantId: string): string {
+  return `restro_gst_config_${restaurantId}`;
+}
+
+function computeBillTaxBreakdown(subtotal: number, cfg: GstConfig) {
+  const cleanSubtotal = Math.max(0, Number(subtotal) || 0);
+  if (!cfg.gstEnabled) {
+    return {
+      subtotal: cleanSubtotal,
+      cgstAmount: 0,
+      sgstAmount: 0,
+      totalGstAmount: 0,
+      grandTotal: cleanSubtotal,
+    };
+  }
+
+  const effectiveGstRate =
+    Number(cfg.gstRate) > 0
+      ? Number(cfg.gstRate)
+      : Number(cfg.cgstRate || 0) + Number(cfg.sgstRate || 0);
+
+  const halfRate = effectiveGstRate / 2;
+  const cgstRate = Number(cfg.cgstRate) >= 0 ? Number(cfg.cgstRate) : halfRate;
+  const sgstRate = Number(cfg.sgstRate) >= 0 ? Number(cfg.sgstRate) : halfRate;
+
+  const cgstAmount = Math.round(((cleanSubtotal * cgstRate) / 100) * 100) / 100;
+  const sgstAmount = Math.round(((cleanSubtotal * sgstRate) / 100) * 100) / 100;
+  const totalGstAmount =
+    Math.round(((cleanSubtotal * effectiveGstRate) / 100) * 100) / 100;
+  const grandTotal =
+    Math.round((cleanSubtotal + totalGstAmount) * 100) / 100;
+
+  return {
+    subtotal: cleanSubtotal,
+    cgstAmount,
+    sgstAmount,
+    totalGstAmount,
+    grandTotal,
+  };
+}
+
 function CustomerOrderContent() {
   const params = useParams();
   const searchParams = useSearchParams();
@@ -93,6 +147,13 @@ function CustomerOrderContent() {
   const tableNumber = Number(params?.tableNumber);
 
   const [restaurant, setRestaurant] = useState<RestaurantInfo | null>(null);
+  const [gstConfig, setGstConfig] = useState<GstConfig>({
+    gstEnabled: false,
+    gstRate: 5,
+    cgstRate: 2.5,
+    sgstRate: 2.5,
+    gstin: '',
+  });
   const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [hasStaffSession, setHasStaffSession] = useState(false);
@@ -120,7 +181,6 @@ function CustomerOrderContent() {
   const [tableOrders, setTableOrders] = useState<ActiveOrder[]>([]);
 
   useEffect(() => {
-    // Default is false (Customer). Only true when explicitly opened in staff/manager mode.
     const isStaffUrl =
       searchParams?.get('staff') === '1' ||
       searchParams?.get('mode') === 'staff';
@@ -148,11 +208,35 @@ function CustomerOrderContent() {
       return;
     }
 
+    let localFallbackGst: GstConfig = {
+      gstEnabled: false,
+      gstRate: 5,
+      cgstRate: 2.5,
+      sgstRate: 2.5,
+      gstin: '',
+    };
+
+    try {
+      const rawGst = localStorage.getItem(getGstStorageKey(restaurantId));
+      if (rawGst) {
+        const parsedGst = JSON.parse(rawGst) as Partial<GstConfig>;
+        localFallbackGst = {
+          gstEnabled: Boolean(parsedGst.gstEnabled),
+          gstRate: Number(parsedGst.gstRate ?? 5),
+          cgstRate: Number(parsedGst.cgstRate ?? 2.5),
+          sgstRate: Number(parsedGst.sgstRate ?? 2.5),
+          gstin: parsedGst.gstin || '',
+        };
+      }
+    } catch {
+      // Ignore storage error
+    }
+
     let restData: RestaurantInfo | null = null;
     const { data: fullRest, error: restErr } = await supabase
       .from('restaurants')
       .select(
-        'id, name, city, outlet_mode, outlet_label, upi_id, bank_account_name, razorpay_key_id'
+        'id, name, city, outlet_mode, outlet_label, upi_id, bank_account_name, razorpay_key_id, gst_enabled, gst_rate, cgst_rate, sgst_rate, gstin'
       )
       .eq('id', restaurantId)
       .single();
@@ -162,7 +246,7 @@ function CustomerOrderContent() {
     } else {
       const { data: basicRest } = await supabase
         .from('restaurants')
-        .select('id, name, city')
+        .select('id, name, city, outlet_mode, outlet_label, upi_id, bank_account_name, razorpay_key_id')
         .eq('id', restaurantId)
         .single();
       if (basicRest) {
@@ -172,6 +256,25 @@ function CustomerOrderContent() {
 
     if (restData) {
       setRestaurant(restData);
+      if (typeof restData.gst_enabled === 'boolean') {
+        const dbGst: GstConfig = {
+          gstEnabled: restData.gst_enabled,
+          gstRate: Number(restData.gst_rate ?? 5),
+          cgstRate: Number(restData.cgst_rate ?? 2.5),
+          sgstRate: Number(restData.sgst_rate ?? 2.5),
+          gstin: restData.gstin || '',
+        };
+        setGstConfig(dbGst);
+        try {
+          localStorage.setItem(getGstStorageKey(restaurantId), JSON.stringify(dbGst));
+        } catch {
+          // Ignore storage error
+        }
+      } else {
+        setGstConfig(localFallbackGst);
+      }
+    } else {
+      setGstConfig(localFallbackGst);
     }
 
     const { data: itemsData } = await supabase
@@ -338,10 +441,11 @@ function CustomerOrderContent() {
     const cartValues = Object.values(cart);
     if (cartValues.length === 0 || !restaurantId) return;
 
-    const totalAmount = cartValues.reduce(
+    const subtotalAmount = cartValues.reduce(
       (sum, entry) => sum + Number(entry.menuItem.price) * entry.quantity,
       0
     );
+    const totalAmount = computeBillTaxBreakdown(subtotalAmount, gstConfig).grandTotal;
 
     const invoiceNo = generateInvoiceNumber();
     const cleanName = customerName.trim() || 'Walk-in Guest';
@@ -458,10 +562,11 @@ function CustomerOrderContent() {
     );
 
     if (hasRazorpay) {
-      const totalAmount = cartValues.reduce(
+      const subtotalAmount = cartValues.reduce(
         (sum, entry) => sum + Number(entry.menuItem.price) * entry.quantity,
         0
       );
+      const totalAmount = computeBillTaxBreakdown(subtotalAmount, gstConfig).grandTotal;
 
       setPlacingOrder(true);
 
@@ -601,14 +706,24 @@ function CustomerOrderContent() {
 
   const cartEntries = Object.values(cart);
   const totalCartItems = cartEntries.reduce((sum, c) => sum + c.quantity, 0);
-  const totalCartPrice = cartEntries.reduce(
+  const subtotalCartPrice = cartEntries.reduce(
     (sum, c) => sum + Number(c.menuItem.price) * c.quantity,
     0
   );
+  const cartTaxBreakdown = computeBillTaxBreakdown(subtotalCartPrice, gstConfig);
+  const totalCartPrice = cartTaxBreakdown.grandTotal;
 
   const hasRazorpayOnlinePayment = Boolean(
     restaurant.razorpay_key_id && restaurant.razorpay_key_id.trim()
   );
+
+  const receiptSubtotal = receiptOrder
+    ? receiptOrder.order_items?.reduce(
+        (sum, it) => sum + Number(it.price) * Number(it.quantity),
+        0
+      ) || Number(receiptOrder.total_amount)
+    : 0;
+  const receiptTaxBreakdown = computeBillTaxBreakdown(receiptSubtotal, gstConfig);
 
   return (
     <div className="min-h-screen bg-slate-50 pb-28 lg:pb-16">
@@ -757,6 +872,7 @@ function CustomerOrderContent() {
                 {hasRazorpayOnlinePayment
                   ? 'Select your favorite dishes, pay online, and download your digital invoice.'
                   : 'Select your favorite dishes and place your order; payment will be settled at the counter or reception.'}
+                {gstConfig.gstEnabled ? ` • GST ${gstConfig.gstRate}% applicable` : ''}
               </p>
             </div>
             <div className="hidden sm:flex w-14 h-14 rounded-2xl bg-orange-500/20 text-orange-400 items-center justify-center shrink-0">
@@ -1156,6 +1272,23 @@ function CustomerOrderContent() {
                 )}
 
                 <div className="pt-2 border-t border-slate-200 space-y-2">
+                  {gstConfig.gstEnabled && (
+                    <>
+                      <div className="flex items-center justify-between text-xs text-slate-600">
+                        <span>Items Subtotal</span>
+                        <span className="font-bold">₹{subtotalCartPrice}</span>
+                      </div>
+                      <div className="flex items-center justify-between text-xs text-slate-600">
+                        <span>CGST ({gstConfig.cgstRate}%)</span>
+                        <span className="font-bold">₹{cartTaxBreakdown.cgstAmount}</span>
+                      </div>
+                      <div className="flex items-center justify-between text-xs text-slate-600">
+                        <span>SGST ({gstConfig.sgstRate}%)</span>
+                        <span className="font-bold">₹{cartTaxBreakdown.sgstAmount}</span>
+                      </div>
+                    </>
+                  )}
+
                   <div className="flex items-center justify-between font-extrabold text-slate-900 text-sm">
                     <span>
                       {hasRazorpayOnlinePayment
@@ -1356,6 +1489,23 @@ function CustomerOrderContent() {
                 </p>
               )}
 
+              {gstConfig.gstEnabled && (
+                <>
+                  <div className="flex items-center justify-between text-xs text-slate-600">
+                    <span>Items Subtotal</span>
+                    <span className="font-bold">₹{subtotalCartPrice}</span>
+                  </div>
+                  <div className="flex items-center justify-between text-xs text-slate-600">
+                    <span>CGST ({gstConfig.cgstRate}%)</span>
+                    <span className="font-bold">₹{cartTaxBreakdown.cgstAmount}</span>
+                  </div>
+                  <div className="flex items-center justify-between text-xs text-slate-600">
+                    <span>SGST ({gstConfig.sgstRate}%)</span>
+                    <span className="font-bold">₹{cartTaxBreakdown.sgstAmount}</span>
+                  </div>
+                </>
+              )}
+
               <div className="flex items-center justify-between text-base font-extrabold text-slate-900">
                 <span>
                   {hasRazorpayOnlinePayment ? 'Total Payable' : 'Order Total'}
@@ -1431,6 +1581,11 @@ function CustomerOrderContent() {
                 {displayOutletTitle}
               </h3>
               <p className="text-xs text-slate-500">{locationSubtitle}</p>
+              {gstConfig.gstEnabled && gstConfig.gstin && (
+                <p className="text-[11px] font-mono font-bold text-slate-600 mt-1">
+                  GSTIN: {gstConfig.gstin}
+                </p>
+              )}
               <span className="inline-block mt-2 text-[10px] font-extrabold uppercase tracking-wider px-3 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300">
                 {receiptOrder.payment_status === 'paid'
                   ? 'PAID TAX INVOICE ✓'
@@ -1514,6 +1669,23 @@ function CustomerOrderContent() {
                   </span>
                 </div>
               ))}
+
+              {gstConfig.gstEnabled && (
+                <div className="pt-2 border-t border-slate-200 space-y-1 text-xs text-slate-600">
+                  <div className="flex justify-between">
+                    <span>Subtotal</span>
+                    <span className="font-bold">₹{receiptSubtotal}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>CGST ({gstConfig.cgstRate}%)</span>
+                    <span className="font-bold">₹{receiptTaxBreakdown.cgstAmount}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>SGST ({gstConfig.sgstRate}%)</span>
+                    <span className="font-bold">₹{receiptTaxBreakdown.sgstAmount}</span>
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="flex items-center justify-between text-base font-extrabold text-slate-900">

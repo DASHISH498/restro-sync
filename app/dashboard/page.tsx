@@ -57,7 +57,9 @@ import {
   Filter,
   RotateCcw,
   Settings,
-  Save,
+  Percent,
+  ChevronDown,
+  ChevronUp,
 } from "lucide-react";
 
 interface SessionData {
@@ -79,18 +81,8 @@ interface OutletMeta {
   total_tables?: number;
   outlet_mode?: string | null;
   outlet_label?: string | null;
-  login_password?: string | null;
-  master_password?: string | null;
-  email?: string | null;
-  owner_phone?: string | null;
-}
-
-interface EditableOutletProfile {
-  id: string;
-  outlet_label: string;
-  city: string;
-  total_tables: number;
-  login_password: string;
+  owner_pin?: string | null;
+  staff_pin?: string | null;
 }
 
 interface SubscriptionInfo {
@@ -99,6 +91,14 @@ interface SubscriptionInfo {
   selectedPlan: string;
   daysLeft: number;
   isExpired: boolean;
+}
+
+interface GstConfig {
+  gstEnabled: boolean;
+  gstRate: number;
+  cgstRate: number;
+  sgstRate: number;
+  gstin: string;
 }
 
 interface OrderRecord {
@@ -154,7 +154,6 @@ interface UpgradePlanOption {
 }
 
 const ADMIN_WHATSAPP = "919079083101";
-const MASTER_PASS_STORAGE_KEY = "restro_master_sales_password";
 const MALIK_VAULT_UNLOCKED_KEY = "restro_malik_vault_unlocked";
 
 const SINGLE_UPGRADE_PLANS: UpgradePlanOption[] = [
@@ -243,19 +242,6 @@ const MULTI_UPGRADE_PLANS: UpgradePlanOption[] = [
   },
 ];
 
-function isLifetimeSubscription(sub: SubscriptionInfo): boolean {
-  const pt = (sub.planType || "").toLowerCase();
-  const sp = (sub.selectedPlan || "").toLowerCase();
-  const st = (sub.status || "").toLowerCase();
-  return (
-    pt.includes("lifetime") ||
-    sp.includes("lifetime") ||
-    st === "lifetime" ||
-    sp.includes("19,999") ||
-    sp.includes("37,199")
-  );
-}
-
 function formatOutletTitle(outlet: {
   name: string;
   city?: string;
@@ -277,6 +263,111 @@ function getArchivedOutletsStorageKey(
   return `restro_deleted_outlets_${cleanPhone || fallbackId || "default"}`;
 }
 
+function getGstStorageKey(restaurantId: string): string {
+  return `restro_gst_config_${restaurantId}`;
+}
+
+function getItemsSubtotalForOrders(list: OrderRecord[]): number {
+  return list.reduce((sum, ord) => {
+    const itemsSum = (ord.order_items || []).reduce(
+      (iSum, item) => iSum + Number(item.price) * Number(item.quantity),
+      0,
+    );
+    if (itemsSum > 0) {
+      return sum + Math.round(itemsSum * 100) / 100;
+    }
+    return sum + Number(ord.total_amount || 0);
+  }, 0);
+}
+
+function computeBillTaxBreakdown(
+  itemsSubtotal: number,
+  cfg: GstConfig,
+  preTaxedTotal?: number,
+) {
+  const cleanSubtotal =
+    Math.round(Math.max(0, Number(itemsSubtotal) || 0) * 100) / 100;
+  const savedTotal = Number(preTaxedTotal ?? cleanSubtotal);
+
+  const effectiveGstRate =
+    Number(cfg.gstRate) > 0
+      ? Number(cfg.gstRate)
+      : Number(cfg.cgstRate || 0) + Number(cfg.sgstRate || 0);
+  const fallbackTotalRate = effectiveGstRate > 0 ? effectiveGstRate : 5;
+  const halfRate = fallbackTotalRate / 2;
+  const cgstRate =
+    Number(cfg.cgstRate) > 0 || Number(cfg.sgstRate) > 0
+      ? Number(cfg.cgstRate || 0)
+      : halfRate;
+  const sgstRate =
+    Number(cfg.cgstRate) > 0 || Number(cfg.sgstRate) > 0
+      ? Number(cfg.sgstRate || 0)
+      : halfRate;
+
+  const isEqualSplit = Math.abs(cgstRate - sgstRate) < 0.001;
+
+  if (savedTotal > cleanSubtotal + 0.01) {
+    const totalGstAmount = Math.round((savedTotal - cleanSubtotal) * 100) / 100;
+    const rateSum = cgstRate + sgstRate;
+
+    const cgstAmount = isEqualSplit
+      ? Math.round((totalGstAmount / 2) * 100) / 100
+      : rateSum > 0
+        ? Math.round(((totalGstAmount * cgstRate) / rateSum) * 100) / 100
+        : Math.round((totalGstAmount / 2) * 100) / 100;
+
+    const sgstAmount = isEqualSplit
+      ? cgstAmount
+      : Math.round((totalGstAmount - cgstAmount) * 100) / 100;
+
+    const grandTotal = Math.round(savedTotal * 100) / 100;
+
+    return {
+      subtotal: cleanSubtotal,
+      cgstRate,
+      sgstRate,
+      cgstAmount,
+      sgstAmount,
+      totalGstAmount,
+      grandTotal,
+      hasAppliedTax: true,
+    };
+  }
+
+  if (!cfg.gstEnabled) {
+    return {
+      subtotal: cleanSubtotal,
+      cgstRate,
+      sgstRate,
+      cgstAmount: 0,
+      sgstAmount: 0,
+      totalGstAmount: 0,
+      grandTotal: cleanSubtotal,
+      hasAppliedTax: false,
+    };
+  }
+
+  const cgstAmount = Math.round(((cleanSubtotal * cgstRate) / 100) * 100) / 100;
+  const sgstAmount = isEqualSplit
+    ? cgstAmount
+    : Math.round(((cleanSubtotal * sgstRate) / 100) * 100) / 100;
+  const totalGstAmount =
+    Math.round(((cleanSubtotal * fallbackTotalRate) / 100) * 100) / 100;
+  const grandTotal =
+    Math.round((cleanSubtotal + totalGstAmount) * 100) / 100;
+
+  return {
+    subtotal: cleanSubtotal,
+    cgstRate,
+    sgstRate,
+    cgstAmount,
+    sgstAmount,
+    totalGstAmount,
+    grandTotal,
+    hasAppliedTax: totalGstAmount > 0,
+  };
+}
+
 export default function DashboardPage() {
   const router = useRouter();
 
@@ -290,6 +381,24 @@ export default function DashboardPage() {
     isExpired: false,
   });
 
+  // GST / CGST Settings State
+  const [gstConfig, setGstConfig] = useState<GstConfig>({
+    gstEnabled: false,
+    gstRate: 5,
+    cgstRate: 2.5,
+    sgstRate: 2.5,
+    gstin: "",
+  });
+  const [showGstSettingsModal, setShowGstSettingsModal] = useState(false);
+  const [gstTargetScope, setGstTargetScope] = useState<"current" | "all">("current");
+  const [draftGstEnabled, setDraftGstEnabled] = useState(false);
+  const [draftGstRate, setDraftGstRate] = useState<string>("5");
+  const [draftCgstRate, setDraftCgstRate] = useState<string>("2.5");
+  const [draftSgstRate, setDraftSgstRate] = useState<string>("2.5");
+  const [draftGstin, setDraftGstin] = useState<string>("");
+  const [savingGst, setSavingGst] = useState(false);
+  const [gstSaveMsg, setGstSaveMsg] = useState<string | null>(null);
+
   const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [ownerOutlets, setOwnerOutlets] = useState<OutletMeta[]>([]);
   const [allOutletOrders, setAllOutletOrders] = useState<OrderRecord[]>([]);
@@ -297,7 +406,7 @@ export default function DashboardPage() {
 
   // Malik (Super Owner) Mode
   const [isMalikMode, setIsMalikMode] = useState(false);
-  const [showOutletPasswords, setShowOutletPasswords] = useState(false);
+  const [showOutletPins, setShowOutletPins] = useState(false);
   const [malikReportFilter, setMalikReportFilter] = useState<
     "today" | "7days" | "all" | "custom"
   >("today");
@@ -306,17 +415,6 @@ export default function DashboardPage() {
   const [selectedOutletDropdown, setSelectedOutletDropdown] =
     useState<string>("all");
   const [malikBillSearch, setMalikBillSearch] = useState<string>("");
-
-  // Super Admin Settings Modal States
-  const [showMalikSettingsModal, setShowMalikSettingsModal] = useState(false);
-  const [settingsBrandName, setSettingsBrandName] = useState("");
-  const [settingsMasterPassword, setSettingsMasterPassword] = useState("");
-  const [editableOutlets, setEditableOutlets] = useState<
-    EditableOutletProfile[]
-  >([]);
-  const [savingSettings, setSavingSettings] = useState(false);
-  const [settingsError, setSettingsError] = useState("");
-  const [settingsSuccess, setSettingsSuccess] = useState("");
 
   // Deleted Outlets Archive State
   const [archivedOutlets, setArchivedOutlets] = useState<
@@ -330,12 +428,13 @@ export default function DashboardPage() {
     null,
   );
 
-  // Add Linked Outlet Modal (Malik-only, Password-based)
+  // Add Linked Outlet Modal (Malik-only)
   const [showAddOutletModal, setShowAddOutletModal] = useState(false);
   const [newOutletLabel, setNewOutletLabel] = useState("");
   const [newOutletCity, setNewOutletCity] = useState("");
   const [newOutletTables, setNewOutletTables] = useState<number>(10);
-  const [newOutletPassword, setNewOutletPassword] = useState("");
+  const [newOutletOwnerPin, setNewOutletOwnerPin] = useState("");
+  const [newOutletStaffPin, setNewOutletStaffPin] = useState("");
   const [addingOutlet, setAddingOutlet] = useState(false);
   const [addOutletError, setAddOutletError] = useState("");
 
@@ -358,6 +457,9 @@ export default function DashboardPage() {
   // Branch Bills & Sales Modal
   const [todayIso, setTodayIso] = useState<string>("");
   const [showSalesModal, setShowSalesModal] = useState(false);
+  const [expandedSalesOrderId, setExpandedSalesOrderId] = useState<string | null>(
+    null,
+  );
   const [salesFilter, setSalesFilter] = useState<
     "today" | "7days" | "all" | "custom"
   >("today");
@@ -404,10 +506,8 @@ export default function DashboardPage() {
     subInfo.selectedPlan,
     session?.outletMode,
   );
-  const isLifetimePlanActive = isLifetimeSubscription(subInfo);
 
   const openUpgradeForMultiFeature = (reason: string) => {
-    if (isLifetimePlanActive) return;
     setUpgradeErrorMsg(reason);
     setUpgradeModeTab("multiple");
     setShowUpgradeModal(true);
@@ -450,6 +550,22 @@ export default function DashboardPage() {
         setActualTablesCount(parsed.totalTables);
       }
 
+      try {
+        const rawGst = localStorage.getItem(getGstStorageKey(parsed.restaurantId));
+        if (rawGst) {
+          const parsedGst = JSON.parse(rawGst) as Partial<GstConfig>;
+          setGstConfig((prev) => ({
+            gstEnabled: Boolean(parsedGst.gstEnabled),
+            gstRate: Number(parsedGst.gstRate ?? prev.gstRate),
+            cgstRate: Number(parsedGst.cgstRate ?? prev.cgstRate),
+            sgstRate: Number(parsedGst.sgstRate ?? prev.sgstRate),
+            gstin: parsedGst.gstin || "",
+          }));
+        }
+      } catch {
+        // Ignore storage error
+      }
+
       const archiveKey = getArchivedOutletsStorageKey(
         parsed.ownerPhone,
         parsed.restaurantId,
@@ -470,11 +586,11 @@ export default function DashboardPage() {
     const anyModalOpen =
       showSalesModal ||
       showUpgradeModal ||
-      showMalikSettingsModal ||
       showAddOutletModal ||
       outletToRemove !== null ||
       showDeletedOutletsModal ||
       showPaymentSettingsModal ||
+      showGstSettingsModal ||
       showStockModal ||
       selectedTableModal !== null ||
       showInactivityModal ||
@@ -495,11 +611,11 @@ export default function DashboardPage() {
   }, [
     showSalesModal,
     showUpgradeModal,
-    showMalikSettingsModal,
     showAddOutletModal,
     outletToRemove,
     showDeletedOutletsModal,
     showPaymentSettingsModal,
+    showGstSettingsModal,
     showStockModal,
     selectedTableModal,
     showInactivityModal,
@@ -608,7 +724,7 @@ export default function DashboardPage() {
       supabase
         .from("restaurants")
         .select(
-          "id, name, city, total_tables, owner_phone, outlet_mode, outlet_label, login_password, master_password, subscription_status, plan_type, selected_plan, trial_ends_at, razorpay_key_id, razorpay_key_secret, upi_id, bank_account_name",
+          "id, name, city, total_tables, owner_phone, outlet_mode, outlet_label, owner_pin, staff_pin, subscription_status, plan_type, selected_plan, trial_ends_at, razorpay_key_id, razorpay_key_secret, upi_id, bank_account_name, gst_enabled, gst_rate, cgst_rate, sgst_rate, gstin",
         )
         .eq("id", session.restaurantId)
         .single(),
@@ -632,6 +748,25 @@ export default function DashboardPage() {
       }
       if (restData.outlet_mode === "multiple") {
         setUpgradeModeTab("multiple");
+      }
+
+      if (typeof restData.gst_enabled === "boolean") {
+        const nextGst: GstConfig = {
+          gstEnabled: restData.gst_enabled,
+          gstRate: Number(restData.gst_rate ?? 5),
+          cgstRate: Number(restData.cgst_rate ?? 2.5),
+          sgstRate: Number(restData.sgst_rate ?? 2.5),
+          gstin: restData.gstin || "",
+        };
+        setGstConfig(nextGst);
+        try {
+          localStorage.setItem(
+            getGstStorageKey(session.restaurantId),
+            JSON.stringify(nextGst),
+          );
+        } catch {
+          // Ignore storage error
+        }
       }
 
       const upi = restData.upi_id || "";
@@ -664,20 +799,9 @@ export default function DashboardPage() {
         }
       }
 
-      const nextSubInfo: SubscriptionInfo = {
-        status,
-        planType,
-        selectedPlan,
-        daysLeft,
-        isExpired,
-      };
-      setSubInfo(nextSubInfo);
+      setSubInfo({ status, planType, selectedPlan, daysLeft, isExpired });
 
-      if (
-        isExpired &&
-        session.role === "owner" &&
-        !isLifetimeSubscription(nextSubInfo)
-      ) {
+      if (isExpired && session.role === "owner") {
         setUpgradeErrorMsg(
           "Your 7-day free trial has ended (8th day). Please complete payment below to continue.",
         );
@@ -731,7 +855,7 @@ export default function DashboardPage() {
       const { data: siblingOutlets } = await supabase
         .from("restaurants")
         .select(
-          "id, name, city, total_tables, outlet_mode, outlet_label, login_password, master_password, email, owner_phone",
+          "id, name, city, total_tables, outlet_mode, outlet_label, owner_pin, staff_pin",
         )
         .eq("owner_phone", resolvedOwnerPhone);
 
@@ -806,8 +930,6 @@ export default function DashboardPage() {
   const isOwner = session?.role === "owner";
   const isMultiOutletMode =
     isOwner && (session?.outletMode === "multiple" || ownerOutlets.length > 1);
-  // Plan name (Yearly / Lifetime / etc.) is shown only to Malik (Master Password mode)
-  const canShowPlanDetails = isMalikMode;
 
   const maxAllowedOutlets = getMaxOutletsForPlan(
     subInfo.planType,
@@ -818,158 +940,122 @@ export default function DashboardPage() {
   const isAtOutletLimit =
     maxAllowedOutlets !== null && currentOutletCount >= maxAllowedOutlets;
 
-  // Open Super Admin Settings Modal
-  const handleOpenMalikSettingsModal = () => {
+  const handleOpenGstSettingsModal = () => {
     if (!session) return;
-    const brand =
-      session.brandName ||
-      ownerOutlets[0]?.name ||
-      session.restaurantName.split(" — ")[0];
-    const currentMaster =
-      ownerOutlets.find((o) => o.master_password)?.master_password ||
-      (typeof window !== "undefined"
-        ? localStorage.getItem(MASTER_PASS_STORAGE_KEY) || ""
-        : "");
-
-    setSettingsBrandName(brand);
-    setSettingsMasterPassword(currentMaster);
-    setEditableOutlets(
-      (ownerOutlets.length > 0
-        ? ownerOutlets
-        : [
-            {
-              id: session.restaurantId,
-              name: brand,
-              city: session.city,
-              total_tables: session.totalTables,
-              outlet_label: session.outletLabel,
-              login_password: "",
-            },
-          ]
-      ).map((out) => ({
-        id: out.id,
-        outlet_label: out.outlet_label || out.name,
-        city: out.city || session.city,
-        total_tables: Number(out.total_tables || 10),
-        login_password: out.login_password || "",
-      })),
-    );
-    setSettingsError("");
-    setSettingsSuccess("");
-    setShowMalikSettingsModal(true);
+    setGstTargetScope(isMalikMode && ownerOutlets.length > 1 ? "all" : "current");
+    setDraftGstEnabled(gstConfig.gstEnabled);
+    setDraftGstRate(String(gstConfig.gstRate ?? 5));
+    setDraftCgstRate(String(gstConfig.cgstRate ?? 2.5));
+    setDraftSgstRate(String(gstConfig.sgstRate ?? 2.5));
+    setDraftGstin(gstConfig.gstin || "");
+    setGstSaveMsg(null);
+    setShowGstSettingsModal(true);
   };
 
-  const handleSaveMalikSettings = async (e: React.FormEvent) => {
+  const handleTotalGstRateChange = (val: string) => {
+    setDraftGstRate(val);
+    const parsed = parseFloat(val);
+    if (!Number.isNaN(parsed) && parsed >= 0) {
+      const half = Math.round((parsed / 2) * 100) / 100;
+      setDraftCgstRate(String(half));
+      setDraftSgstRate(String(half));
+    }
+  };
+
+  const handleSplitRateChange = (part: "cgst" | "sgst", val: string) => {
+    if (part === "cgst") {
+      setDraftCgstRate(val);
+      const c = parseFloat(val) || 0;
+      const s = parseFloat(draftSgstRate) || 0;
+      setDraftGstRate(String(Math.round((c + s) * 100) / 100));
+    } else {
+      setDraftSgstRate(val);
+      const c = parseFloat(draftCgstRate) || 0;
+      const s = parseFloat(val) || 0;
+      setDraftGstRate(String(Math.round((c + s) * 100) / 100));
+    }
+  };
+
+  const handleSaveGstSettings = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!session || savingSettings) return;
+    if (!session?.restaurantId) return;
 
-    setSettingsError("");
-    setSettingsSuccess("");
+    const cleanCgst = Math.max(0, parseFloat(draftCgstRate) || 0);
+    const cleanSgst = Math.max(0, parseFloat(draftSgstRate) || 0);
+    const cleanGstRate =
+      parseFloat(draftGstRate) > 0
+        ? Math.max(0, parseFloat(draftGstRate))
+        : Math.round((cleanCgst + cleanSgst) * 100) / 100;
+    const cleanGstin = draftGstin.trim().toUpperCase();
 
-    const cleanBrand = settingsBrandName.trim();
-    const cleanMaster = settingsMasterPassword.trim();
-
-    if (!cleanBrand) {
-      setSettingsError("Brand / Restaurant Name is required.");
+    if (draftGstEnabled && cleanGstRate <= 0) {
+      setGstSaveMsg("Please enter a valid GST / CGST+SGST rate greater than 0%.");
       return;
     }
-    if (cleanMaster.length < 4) {
-      setSettingsError("Master Password must be at least 4 characters.");
-      return;
-    }
 
-    for (const out of editableOutlets) {
-      if (!out.outlet_label.trim()) {
-        setSettingsError("Every outlet must have a branch/outlet name.");
-        return;
+    setSavingGst(true);
+    setGstSaveMsg(null);
+
+    const targetIds =
+      gstTargetScope === "all" && ownerOutlets.length > 0
+        ? Array.from(
+            new Set([session.restaurantId, ...ownerOutlets.map((o) => o.id)]),
+          )
+        : [session.restaurantId];
+
+    const payload = {
+      gst_enabled: draftGstEnabled,
+      gst_rate: cleanGstRate,
+      cgst_rate: cleanCgst,
+      sgst_rate: cleanSgst,
+      gstin: cleanGstin || null,
+    };
+
+    const { error } = await supabase
+      .from("restaurants")
+      .update(payload)
+      .in("id", targetIds);
+
+    const nextCfg: GstConfig = {
+      gstEnabled: draftGstEnabled,
+      gstRate: cleanGstRate,
+      cgstRate: cleanCgst,
+      sgstRate: cleanSgst,
+      gstin: cleanGstin,
+    };
+
+    setGstConfig(nextCfg);
+    targetIds.forEach((id) => {
+      try {
+        localStorage.setItem(getGstStorageKey(id), JSON.stringify(nextCfg));
+      } catch {
+        // Ignore storage error
       }
-      if (!out.city.trim()) {
-        setSettingsError("City is required for every outlet.");
-        return;
-      }
-      if (out.login_password.trim().length < 4) {
-        setSettingsError(
-          `Branch password for "${out.outlet_label.trim()}" must be at least 4 characters.`,
-        );
-        return;
-      }
+    });
+
+    setSavingGst(false);
+
+    if (error) {
+      setGstSaveMsg(
+        "Saved locally! Run the SQL columns query in Supabase to sync across devices.",
+      );
+    } else {
+      setGstSaveMsg(
+        draftGstEnabled
+          ? `GST enabled (${cleanGstRate}% • CGST ${cleanCgst}% + SGST ${cleanSgst}%).`
+          : "GST disabled for billing & receipts.",
+      );
     }
 
-    setSavingSettings(true);
-
-    const outletIds = editableOutlets.map((o) => o.id);
-    if (outletIds.length > 0) {
-      await supabase
-        .from("restaurants")
-        .update({
-          name: cleanBrand,
-          master_password: cleanMaster,
-        })
-        .in("id", outletIds);
-    }
-
-    for (const out of editableOutlets) {
-      await supabase
-        .from("restaurants")
-        .update({
-          name: cleanBrand,
-          outlet_label: out.outlet_label.trim(),
-          city: out.city.trim(),
-          total_tables: out.total_tables > 0 ? out.total_tables : 10,
-          login_password: out.login_password.trim(),
-          master_password: cleanMaster,
-        })
-        .eq("id", out.id);
-    }
-
-    if (typeof window !== "undefined") {
-      localStorage.setItem(MASTER_PASS_STORAGE_KEY, cleanMaster);
-    }
-
-    const currentEdited =
-      editableOutlets.find((o) => o.id === session.restaurantId) ||
-      editableOutlets[0];
-
-    if (currentEdited) {
-      const updatedDisplayName =
-        session.outletMode === "multiple" && currentEdited.outlet_label.trim()
-          ? `${cleanBrand} — ${currentEdited.outlet_label.trim()}`
-          : cleanBrand;
-
-      const nextSession: SessionData = {
-        ...session,
-        brandName: cleanBrand,
-        restaurantName: updatedDisplayName,
-        outletLabel: currentEdited.outlet_label.trim(),
-        city: currentEdited.city.trim(),
-        totalTables:
-          currentEdited.total_tables > 0 ? currentEdited.total_tables : 10,
-      };
-      setSession(nextSession);
-      setActualTablesCount(nextSession.totalTables);
-      localStorage.setItem("restro_session", JSON.stringify(nextSession));
-    }
-
-    setSavingSettings(false);
-    setSettingsSuccess(
-      "Brand profile, Master Password, and all Branch Passwords updated!",
-    );
-    fetchDashboardData();
     setTimeout(() => {
-      setSettingsSuccess("");
-      setShowMalikSettingsModal(false);
-    }, 1200);
+      setGstSaveMsg(null);
+      setShowGstSettingsModal(false);
+    }, 1400);
   };
 
   const handleOpenAddOutletModal = () => {
     if (!session) return;
     if (isAtOutletLimit) {
-      if (isLifetimePlanActive) {
-        setAddOutletError(
-          `Outlet limit reached (${maxAllowedOutlets} outlets max).`,
-        );
-        return;
-      }
       openUpgradeForMultiFeature(
         `Your ${multiCaps.tierName} plan (${subInfo.selectedPlan}) allows up to ${maxAllowedOutlets} outlet${
           maxAllowedOutlets === 1 ? "" : "s"
@@ -981,7 +1067,8 @@ export default function DashboardPage() {
     setNewOutletLabel("");
     setNewOutletCity(session.city || "");
     setNewOutletTables(10);
-    setNewOutletPassword("");
+    setNewOutletOwnerPin("");
+    setNewOutletStaffPin("");
     setAddOutletError("");
     setShowAddOutletModal(true);
   };
@@ -1000,16 +1087,7 @@ export default function DashboardPage() {
 
     const cleanLabel = newOutletLabel.trim();
     const cleanCity = newOutletCity.trim();
-    const cleanBranchPass = newOutletPassword.trim();
     const cleanPhone = (session.ownerPhone || "").replace(/\D/g, "");
-    const primaryOutlet = ownerOutlets[0];
-    const cleanEmail = (primaryOutlet?.email || "").trim().toLowerCase() || null;
-    const cleanMaster =
-      primaryOutlet?.master_password ||
-      (typeof window !== "undefined"
-        ? localStorage.getItem(MASTER_PASS_STORAGE_KEY)
-        : null) ||
-      null;
 
     if (!cleanLabel) {
       setAddOutletError("Please enter an Outlet / Branch Name.");
@@ -1019,16 +1097,18 @@ export default function DashboardPage() {
       setAddOutletError("City is required.");
       return;
     }
-    if (cleanBranchPass.length < 4) {
+    if (cleanPhone.length !== 10) {
       setAddOutletError(
-        "Please set a Branch Manager Password (minimum 4 characters).",
+        "Registered owner phone missing. Please re-login from home.",
       );
       return;
     }
-    if (cleanPhone.length !== 10 && !cleanEmail) {
-      setAddOutletError(
-        "Registered owner contact missing. Please re-login from home.",
-      );
+    if (newOutletOwnerPin.length !== 6) {
+      setAddOutletError("Enter a 6-digit Branch PIN for this outlet.");
+      return;
+    }
+    if (newOutletStaffPin && newOutletStaffPin.length !== 6) {
+      setAddOutletError("Staff PIN must be 6 digits (or left blank).");
       return;
     }
 
@@ -1038,24 +1118,36 @@ export default function DashboardPage() {
       session.brandName || session.restaurantName.split(" — ")[0];
     const tablesVal = newOutletTables > 0 ? newOutletTables : 10;
 
+    const existingPin = ownerOutlets.find(
+      (o) => o.staff_pin && /^\d{6}$/.test(o.staff_pin),
+    )?.staff_pin;
+    const generatedFallbackPin = String(
+      Math.floor(100000 + Math.random() * 900000),
+    );
+    const resolvedStaffPin =
+      newOutletStaffPin || existingPin || generatedFallbackPin;
+
     const { data, error } = await supabase
       .from("restaurants")
       .insert([
         {
           name: brandName,
           city: cleanCity,
-          phone: cleanPhone || null,
-          owner_phone: cleanPhone || null,
-          email: cleanEmail,
-          login_password: cleanBranchPass,
-          master_password: cleanMaster,
-          owner_pin: null,
+          phone: cleanPhone,
+          owner_phone: cleanPhone,
           total_tables: tablesVal,
+          owner_pin: newOutletOwnerPin,
+          staff_pin: resolvedStaffPin,
           outlet_mode: "multiple",
           outlet_label: cleanLabel,
           subscription_status: subInfo.status,
           plan_type: subInfo.planType,
           selected_plan: subInfo.selectedPlan,
+          gst_enabled: gstConfig.gstEnabled,
+          gst_rate: gstConfig.gstRate,
+          cgst_rate: gstConfig.cgstRate,
+          sgst_rate: gstConfig.sgstRate,
+          gstin: gstConfig.gstin || null,
         },
       ])
       .select()
@@ -1070,7 +1162,7 @@ export default function DashboardPage() {
 
     setShowAddOutletModal(false);
     setUpgradeSuccessBanner(
-      `New outlet "${brandName} — ${cleanLabel}" added with its own branch password!`,
+      `New outlet "${brandName} — ${cleanLabel}" added under your owner account!`,
     );
     setTimeout(() => setUpgradeSuccessBanner(null), 6000);
     fetchDashboardData();
@@ -1188,6 +1280,11 @@ export default function DashboardPage() {
       session.brandName ||
       session.restaurantName.split(" — ")[0];
 
+    const fallbackRestorePin =
+      record.outlet.staff_pin && /^\d{6}$/.test(record.outlet.staff_pin)
+        ? record.outlet.staff_pin
+        : String(Math.floor(100000 + Math.random() * 900000));
+
     const { data: restoredRest, error: restErr } = await supabase
       .from("restaurants")
       .insert([
@@ -1196,11 +1293,9 @@ export default function DashboardPage() {
           city: record.outlet.city || session.city,
           phone: cleanPhone || null,
           owner_phone: cleanPhone || null,
-          email: record.outlet.email || null,
-          login_password: record.outlet.login_password || null,
-          master_password: record.outlet.master_password || null,
-          owner_pin: null,
           total_tables: record.outlet.total_tables || 10,
+          owner_pin: record.outlet.owner_pin || "123456",
+          staff_pin: fallbackRestorePin,
           outlet_mode: record.outlet.outlet_mode || "multiple",
           outlet_label: record.outlet.outlet_label || null,
           subscription_status: subInfo.status,
@@ -1283,6 +1378,7 @@ export default function DashboardPage() {
   };
 
   const handleOpenSalesModal = () => {
+    setExpandedSalesOrderId(null);
     setShowSalesModal(true);
     if (session?.restaurantId) {
       fetchDashboardData();
@@ -1339,7 +1435,10 @@ export default function DashboardPage() {
   const printTableReceipt = (params: {
     tableNum: number;
     method: "cash" | "upi";
-    totalAmount: number;
+    subtotalAmount: number;
+    cgstAmount: number;
+    sgstAmount: number;
+    grandTotal: number;
     items: MergedBillItem[];
     guestName?: string | null;
     guestPhone?: string | null;
@@ -1350,7 +1449,10 @@ export default function DashboardPage() {
     const {
       tableNum,
       method,
-      totalAmount,
+      subtotalAmount,
+      cgstAmount,
+      sgstAmount,
+      grandTotal,
       items,
       guestName,
       guestPhone,
@@ -1375,6 +1477,23 @@ export default function DashboardPage() {
         `,
       )
       .join("");
+
+    const taxRowsHtml = gstConfig.gstEnabled
+      ? `
+          <tr class="sub-row">
+            <td>SUBTOTAL</td>
+            <td style="text-align:right;">&#8377;${subtotalAmount.toLocaleString("en-IN")}</td>
+          </tr>
+          <tr class="tax-row">
+            <td>CGST (${gstConfig.cgstRate}%)</td>
+            <td style="text-align:right;">&#8377;${cgstAmount.toLocaleString("en-IN")}</td>
+          </tr>
+          <tr class="tax-row">
+            <td>SGST (${gstConfig.sgstRate}%)</td>
+            <td style="text-align:right;">&#8377;${sgstAmount.toLocaleString("en-IN")}</td>
+          </tr>
+        `
+      : "";
 
     const receiptHtml = `
       <!DOCTYPE html>
@@ -1451,6 +1570,17 @@ export default function DashboardPage() {
               vertical-align: top;
               white-space: nowrap;
             }
+            .sub-row td {
+              border-top: 1px dashed #000;
+              padding-top: 4px;
+              font-size: 10.5px;
+              font-weight: 700;
+            }
+            .tax-row td {
+              padding-top: 2px;
+              font-size: 10px;
+              font-weight: 700;
+            }
             .total-row td {
               border-top: 1px solid #000;
               border-bottom: 1px solid #000;
@@ -1475,6 +1605,11 @@ export default function DashboardPage() {
             <div class="center">
               <div class="store-name">${session.restaurantName}</div>
               ${session.city ? `<div class="meta">${session.city}</div>` : ""}
+              ${
+                gstConfig.gstEnabled && gstConfig.gstin
+                  ? `<div class="meta">GSTIN: ${gstConfig.gstin}</div>`
+                  : ""
+              }
               <div class="meta">Table: ${tableNum} | ${printedAt}</div>
               ${invoiceNumber ? `<div class="meta">${invoiceNumber}</div>` : ""}
               ${
@@ -1497,9 +1632,10 @@ export default function DashboardPage() {
               </thead>
               <tbody>
                 ${itemRowsHtml}
+                ${taxRowsHtml}
                 <tr class="total-row">
                   <td>TOTAL</td>
-                  <td style="text-align:right;">&#8377;${totalAmount.toLocaleString("en-IN")}</td>
+                  <td style="text-align:right;">&#8377;${grandTotal.toLocaleString("en-IN")}</td>
                 </tr>
               </tbody>
             </table>
@@ -1560,27 +1696,53 @@ export default function DashboardPage() {
       }, {}),
     );
 
-    const settledTotal = tableOrders.reduce(
+    const rawSubtotal = getItemsSubtotalForOrders(tableOrders);
+    const rawSavedTotal = tableOrders.reduce(
       (sum, o) => sum + Number(o.total_amount),
       0,
+    );
+    const taxCalc = computeBillTaxBreakdown(
+      rawSubtotal,
+      gstConfig,
+      rawSavedTotal,
     );
     const firstOrder = tableOrders[0];
 
     if (activeIds.length > 0) {
-      await supabase
-        .from("orders")
-        .update({
-          status: "completed",
-          payment_method: method,
-          payment_status: "paid",
-        })
-        .in("id", activeIds);
+      if (
+        gstConfig.gstEnabled &&
+        taxCalc.totalGstAmount > 0 &&
+        activeIds.length === 1 &&
+        Math.abs(rawSavedTotal - taxCalc.grandTotal) > 0.01
+      ) {
+        await supabase
+          .from("orders")
+          .update({
+            status: "completed",
+            payment_method: method,
+            payment_status: "paid",
+            total_amount: taxCalc.grandTotal,
+          })
+          .in("id", activeIds);
+      } else {
+        await supabase
+          .from("orders")
+          .update({
+            status: "completed",
+            payment_method: method,
+            payment_status: "paid",
+          })
+          .in("id", activeIds);
+      }
     }
 
     printTableReceipt({
       tableNum,
       method,
-      totalAmount: settledTotal,
+      subtotalAmount: taxCalc.subtotal,
+      cgstAmount: taxCalc.cgstAmount,
+      sgstAmount: taxCalc.sgstAmount,
+      grandTotal: taxCalc.grandTotal,
       items: mergedItems,
       guestName: firstOrder?.customer_name,
       guestPhone: firstOrder?.customer_phone,
@@ -2016,10 +2178,17 @@ export default function DashboardPage() {
   const modalTableOrders = selectedTableModal
     ? activeOrders.filter((o) => o.table_number === selectedTableModal)
     : [];
-  const modalTableTotal = modalTableOrders.reduce(
+  const modalTableSubtotal = getItemsSubtotalForOrders(modalTableOrders);
+  const modalSavedTotal = modalTableOrders.reduce(
     (sum, o) => sum + Number(o.total_amount),
     0,
   );
+  const modalTaxBreakdown = computeBillTaxBreakdown(
+    modalTableSubtotal,
+    gstConfig,
+    modalSavedTotal,
+  );
+  const modalTableTotal = modalTaxBreakdown.grandTotal;
   const isModalTableFullyPaid =
     modalTableOrders.length > 0 &&
     modalTableOrders.every((o) => o.payment_status === "paid");
@@ -2053,21 +2222,21 @@ export default function DashboardPage() {
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 pb-16">
       <header className="bg-white border-b border-slate-200 sticky top-0 z-30">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap lg:flex-nowrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0 shrink-0">
             <div className="bg-orange-600 text-white p-2 rounded-xl shadow-sm shrink-0">
               <UtensilsCrossed className="w-5 h-5" />
             </div>
             <div className="min-w-0">
-              <div className="flex items-center gap-2 flex-wrap">
-                <h1 className="text-base sm:text-lg font-extrabold text-slate-900 truncate">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <h1 className="text-sm sm:text-base font-extrabold text-slate-900 truncate max-w-[200px] sm:max-w-[240px]">
                   {isMalikMode
                     ? session.brandName ||
                       session.restaurantName.split(" — ")[0]
                     : session.restaurantName}
                 </h1>
                 <span
-                  className={`text-[10px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-full flex items-center gap-1 border shrink-0 ${
+                  className={`text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full flex items-center gap-1 border shrink-0 whitespace-nowrap ${
                     isMalikMode
                       ? "bg-slate-900 text-amber-300 border-slate-800"
                       : "bg-amber-100 text-amber-800 border-amber-200"
@@ -2080,24 +2249,27 @@ export default function DashboardPage() {
                       ? "Branch Manager"
                       : "Owner"}
                 </span>
+                <span
+                  className={`text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full border shrink-0 whitespace-nowrap ${
+                    gstConfig.gstEnabled
+                      ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                      : "bg-slate-100 text-slate-500 border-slate-200"
+                  }`}
+                >
+                  {gstConfig.gstEnabled
+                    ? `GST ${gstConfig.gstRate}% ON`
+                    : "GST OFF"}
+                </span>
               </div>
-              <p className="text-xs text-slate-500 truncate">
+              <p className="text-[11px] text-slate-500 truncate">
                 {isMalikMode
-                  ? `${outletsForDisplay.length} Linked Outlet(s)${
-                      canShowPlanDetails && subInfo.selectedPlan
-                        ? ` • ${subInfo.selectedPlan}`
-                        : ""
-                    }`
-                  : `${session.city} • ${actualTablesCount} Tables${
-                      canShowPlanDetails && subInfo.selectedPlan
-                        ? ` • ${subInfo.selectedPlan}`
-                        : ""
-                    }`}
+                  ? `${outletsForDisplay.length} Linked Outlet(s) • ${subInfo.selectedPlan}`
+                  : `${session.city} • ${actualTablesCount} Tables • ${subInfo.selectedPlan}`}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-1.5 flex-wrap lg:flex-nowrap lg:justify-end">
             {isMalikMode ? (
               <>
                 <button
@@ -2114,49 +2286,38 @@ export default function DashboardPage() {
                     );
                     setShowDeletedOutletsModal(true);
                   }}
-                  className={`px-3.5 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 border transition ${
+                  className={`px-3 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 border whitespace-nowrap shrink-0 transition ${
                     multiCaps.canViewDeletedArchive
                       ? "bg-white hover:bg-slate-100 text-slate-800 border-slate-300"
                       : "bg-slate-100 text-slate-400 border-dashed border-slate-300"
                   }`}
                 >
-                  <Trash2 className="w-4 h-4 text-red-600 shrink-0" />
-                  <span>Deleted Outlets ({archivedOutlets.length})</span>
+                  <Trash2 className="w-3.5 h-3.5 text-red-600 shrink-0" />
+                  <span>Deleted ({archivedOutlets.length})</span>
                   {!multiCaps.canViewDeletedArchive && (
                     <Lock className="w-3 h-3 shrink-0" />
                   )}
                 </button>
 
-                {!isLifetimePlanActive && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setUpgradeErrorMsg(null);
-                      setUpgradeModeTab("multiple");
-                      setShowUpgradeModal(true);
-                    }}
-                    className="bg-slate-900 hover:bg-slate-800 text-white px-3.5 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 transition"
-                  >
-                    <Crown className="w-4 h-4 text-amber-400 shrink-0" />
-                    <span>Upgrade Plan</span>
-                  </button>
-                )}
-
                 <button
                   type="button"
-                  onClick={handleOpenMalikSettingsModal}
-                  className="bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 px-3.5 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 transition"
+                  onClick={() => {
+                    setUpgradeErrorMsg(null);
+                    setUpgradeModeTab("multiple");
+                    setShowUpgradeModal(true);
+                  }}
+                  className="bg-slate-900 hover:bg-slate-800 text-white px-3 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
                 >
-                  <Settings className="w-4 h-4 text-slate-700 shrink-0" />
-                  <span>Settings</span>
+                  <Crown className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  <span>Upgrade Plan</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={handleOpenAddOutletModal}
-                  className="bg-orange-600 hover:bg-orange-700 text-white px-3.5 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 shadow-xs transition"
+                  className="bg-orange-600 hover:bg-orange-700 text-white px-3 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 shadow-xs whitespace-nowrap shrink-0 transition"
                 >
-                  <Plus className="w-4 h-4 shrink-0" />
+                  <Plus className="w-3.5 h-3.5 shrink-0" />
                   <span>Add Outlet</span>
                 </button>
               </>
@@ -2164,18 +2325,18 @@ export default function DashboardPage() {
               <>
                 <Link
                   href={`/kitchen/${session.restaurantId}`}
-                  className="bg-slate-900 hover:bg-slate-800 text-white px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition"
+                  className="bg-slate-900 hover:bg-slate-800 text-white px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
                 >
-                  <ChefHat className="w-4 h-4 text-orange-400" />
+                  <ChefHat className="w-3.5 h-3.5 text-orange-400 shrink-0" />
                   <span>Kitchen Display (KDS)</span>
                 </Link>
 
                 <button
                   type="button"
                   onClick={handleOpenStockModal}
-                  className="bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition"
+                  className="bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
                 >
-                  <PackageCheck className="w-4 h-4 text-emerald-600" />
+                  <PackageCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                   <span>Stock Status</span>
                 </button>
 
@@ -2184,38 +2345,38 @@ export default function DashboardPage() {
                     <button
                       type="button"
                       onClick={handleOpenSalesModal}
-                      className="bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition"
+                      className="bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
                     >
-                      <IndianRupee className="w-4 h-4" />
+                      <IndianRupee className="w-3.5 h-3.5 shrink-0" />
                       <span>Bills &amp; Sales</span>
                     </button>
 
                     <Link
                       href="/dashboard/qr"
-                      className="bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition"
+                      className="bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
                     >
-                      <QrCode className="w-4 h-4 text-orange-600" />
+                      <QrCode className="w-3.5 h-3.5 text-orange-600 shrink-0" />
                       <span>Table QRs</span>
                     </Link>
 
                     <Link
                       href="/dashboard/menu"
-                      className="bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition"
+                      className="bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
                     >
-                      <BookOpen className="w-4 h-4 text-blue-600" />
+                      <BookOpen className="w-3.5 h-3.5 text-blue-600 shrink-0" />
                       <span>Manage Menu</span>
                     </Link>
 
                     <button
                       type="button"
                       onClick={handleOpenPaymentSettings}
-                      className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 border transition ${
+                      className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 border whitespace-nowrap shrink-0 transition ${
                         isPaymentConfigured
                           ? "bg-white hover:bg-slate-50 text-slate-700 border-slate-200"
                           : "bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-300"
                       }`}
                     >
-                      <KeyRound className="w-4 h-4 text-purple-600" />
+                      <KeyRound className="w-3.5 h-3.5 text-purple-600 shrink-0" />
                       <span>Payment Setup</span>
                     </button>
                   </>
@@ -2223,12 +2384,23 @@ export default function DashboardPage() {
               </>
             )}
 
+            {isOwner && (
+              <button
+                type="button"
+                onClick={handleOpenGstSettingsModal}
+                className="bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 px-3 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
+              >
+                <Settings className="w-3.5 h-3.5 text-orange-600 shrink-0" />
+                <span>Settings</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={handleLogout}
-              className="bg-red-50 hover:bg-red-100 text-red-600 px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition"
+              className="bg-red-50 hover:bg-red-100 text-red-600 px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
             >
-              <LogOut className="w-4 h-4" />
+              <LogOut className="w-3.5 h-3.5 shrink-0" />
               <span>Logout</span>
             </button>
           </div>
@@ -2243,65 +2415,62 @@ export default function DashboardPage() {
           </div>
         )}
 
-        {isOwner &&
-          !isLifetimePlanActive &&
-          subInfo.status !== "active" &&
-          canShowPlanDetails && (
-            <section
-              className={`rounded-2xl p-4 border flex flex-wrap items-center justify-between gap-3 shadow-sm ${
-                subInfo.isExpired
-                  ? "bg-red-50 border-red-300 text-red-900"
-                  : "bg-gradient-to-r from-slate-900 to-slate-800 border-slate-700 text-white"
-              }`}
-            >
-              <div className="flex items-center gap-3">
-                <div
-                  className={`p-2.5 rounded-xl ${
-                    subInfo.isExpired
-                      ? "bg-red-100 text-red-600"
-                      : "bg-amber-400/20 text-amber-300"
+        {isOwner && subInfo.status !== "active" && (
+          <section
+            className={`rounded-2xl p-4 border flex flex-wrap items-center justify-between gap-3 shadow-sm ${
+              subInfo.isExpired
+                ? "bg-red-50 border-red-300 text-red-900"
+                : "bg-gradient-to-r from-slate-900 to-slate-800 border-slate-700 text-white"
+            }`}
+          >
+            <div className="flex items-center gap-3">
+              <div
+                className={`p-2.5 rounded-xl ${
+                  subInfo.isExpired
+                    ? "bg-red-100 text-red-600"
+                    : "bg-amber-400/20 text-amber-300"
+                }`}
+              >
+                {subInfo.isExpired ? (
+                  <AlertTriangle className="w-5 h-5" />
+                ) : (
+                  <Crown className="w-5 h-5" />
+                )}
+              </div>
+              <div>
+                <p className="text-xs sm:text-sm font-extrabold">
+                  {subInfo.isExpired
+                    ? "Your 7-Day Free Trial Has Ended!"
+                    : `7-Day Free Trial Active • ${subInfo.daysLeft} Day${
+                        subInfo.daysLeft === 1 ? "" : "s"
+                      } Left`}
+                </p>
+                <p
+                  className={`text-[11px] mt-0.5 ${
+                    subInfo.isExpired ? "text-red-700" : "text-slate-300"
                   }`}
                 >
-                  {subInfo.isExpired ? (
-                    <AlertTriangle className="w-5 h-5" />
-                  ) : (
-                    <Crown className="w-5 h-5" />
-                  )}
-                </div>
-                <div>
-                  <p className="text-xs sm:text-sm font-extrabold">
-                    {subInfo.isExpired
-                      ? "Your 7-Day Free Trial Has Ended!"
-                      : `7-Day Free Trial Active • ${subInfo.daysLeft} Day${
-                          subInfo.daysLeft === 1 ? "" : "s"
-                        } Left`}
-                  </p>
-                  <p
-                    className={`text-[11px] mt-0.5 ${
-                      subInfo.isExpired ? "text-red-700" : "text-slate-300"
-                    }`}
-                  >
-                    {subInfo.isExpired
-                      ? "8th day reached — complete payment to unlock your account."
-                      : `Plan: ${subInfo.selectedPlan} • Pay anytime for full calendar duration.`}
-                  </p>
-                </div>
+                  {subInfo.isExpired
+                    ? "8th day reached — complete payment to unlock your account."
+                    : `Plan: ${subInfo.selectedPlan} • Pay anytime for full calendar duration.`}
+                </p>
               </div>
+            </div>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setUpgradeErrorMsg(null);
-                  setUpgradeModeTab(isMalikMode ? "multiple" : "single");
-                  setShowUpgradeModal(true);
-                }}
-                className="bg-orange-600 hover:bg-orange-700 text-white font-extrabold text-xs px-4 py-2.5 rounded-xl shadow transition flex items-center gap-1.5"
-              >
-                <Crown className="w-3.5 h-3.5" />
-                <span>Upgrade / Activate Plan</span>
-              </button>
-            </section>
-          )}
+            <button
+              type="button"
+              onClick={() => {
+                setUpgradeErrorMsg(null);
+                setUpgradeModeTab(isMalikMode ? "multiple" : "single");
+                setShowUpgradeModal(true);
+              }}
+              className="bg-orange-600 hover:bg-orange-700 text-white font-extrabold text-xs px-4 py-2.5 rounded-xl shadow transition flex items-center gap-1.5"
+            >
+              <Crown className="w-3.5 h-3.5" />
+              <span>Upgrade / Activate Plan</span>
+            </button>
+          </section>
+        )}
 
         {/* ==================== MALIK COMMAND VIEW ==================== */}
         {isMalikMode ? (
@@ -2536,18 +2705,18 @@ export default function DashboardPage() {
                   <div className="flex items-center gap-2 flex-wrap shrink-0">
                     <button
                       type="button"
-                      onClick={() => setShowOutletPasswords((prev) => !prev)}
+                      onClick={() => setShowOutletPins((prev) => !prev)}
                       className="bg-slate-100 hover:bg-slate-200 text-slate-800 px-3 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 transition"
                     >
-                      {showOutletPasswords ? (
+                      {showOutletPins ? (
                         <>
                           <EyeOff className="w-3.5 h-3.5" />
-                          <span>Hide Password</span>
+                          <span>Hide PINs</span>
                         </>
                       ) : (
                         <>
                           <Eye className="w-3.5 h-3.5" />
-                          <span>Show Password</span>
+                          <span>Show PINs</span>
                         </>
                       )}
                     </button>
@@ -2572,10 +2741,16 @@ export default function DashboardPage() {
 
                 <div className="flex flex-wrap items-center gap-2 text-xs font-mono bg-slate-50 border border-slate-200 rounded-2xl p-3">
                   <span className="bg-white border border-slate-200 text-slate-800 px-3 py-1 rounded-lg font-bold">
-                    Branch Password:{" "}
-                    {showOutletPasswords
-                      ? selectedOutletMeta.login_password || "Not Set"
-                      : "••••••••"}
+                    Branch PIN:{" "}
+                    {showOutletPins
+                      ? selectedOutletMeta.owner_pin || "—"
+                      : "••••••"}
+                  </span>
+                  <span className="bg-white border border-slate-200 text-slate-800 px-3 py-1 rounded-lg font-bold">
+                    Staff PIN:{" "}
+                    {showOutletPins
+                      ? selectedOutletMeta.staff_pin || "None"
+                      : "••••••"}
                   </span>
                 </div>
 
@@ -2714,18 +2889,18 @@ export default function DashboardPage() {
                   <div className="flex items-center gap-2 flex-wrap">
                     <button
                       type="button"
-                      onClick={() => setShowOutletPasswords((prev) => !prev)}
+                      onClick={() => setShowOutletPins((prev) => !prev)}
                       className="bg-slate-100 hover:bg-slate-200 text-slate-800 px-3 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 transition"
                     >
-                      {showOutletPasswords ? (
+                      {showOutletPins ? (
                         <>
                           <EyeOff className="w-3.5 h-3.5" />
-                          <span>Hide Password</span>
+                          <span>Hide PINs</span>
                         </>
                       ) : (
                         <>
                           <Eye className="w-3.5 h-3.5" />
-                          <span>Show Password</span>
+                          <span>Show PINs</span>
                         </>
                       )}
                     </button>
@@ -2840,12 +3015,18 @@ export default function DashboardPage() {
                         </div>
 
                         <div className="flex items-center justify-between gap-2 text-[11px] font-mono pt-1 flex-wrap">
-                          <span className="bg-white border border-slate-200 text-slate-700 px-2.5 py-1 rounded-lg font-bold">
-                            Branch Pass:{" "}
-                            {showOutletPasswords
-                              ? out.login_password || "Not Set"
-                              : "••••••••"}
-                          </span>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="bg-white border border-slate-200 text-slate-700 px-2.5 py-1 rounded-lg font-bold">
+                              Branch PIN:{" "}
+                              {showOutletPins ? out.owner_pin || "—" : "••••••"}
+                            </span>
+                            <span className="bg-white border border-slate-200 text-slate-700 px-2.5 py-1 rounded-lg font-bold">
+                              Staff PIN:{" "}
+                              {showOutletPins
+                                ? out.staff_pin || "None"
+                                : "••••••"}
+                            </span>
+                          </div>
                           <span className="font-sans text-[11px] font-extrabold text-orange-600 shrink-0">
                             {multiCaps.canInspectOutletCustomers
                               ? "Details →"
@@ -3024,10 +3205,16 @@ export default function DashboardPage() {
                   const hasReady = tOrders.some((o) => o.status === "ready");
                   const isAllServed =
                     isOccupied && tOrders.every((o) => o.status === "served");
-                  const tableTotal = tOrders.reduce(
+                  const tableSubtotal = getItemsSubtotalForOrders(tOrders);
+                  const tableSavedTotal = tOrders.reduce(
                     (s, o) => s + Number(o.total_amount),
                     0,
                   );
+                  const tableTotal = computeBillTaxBreakdown(
+                    tableSubtotal,
+                    gstConfig,
+                    tableSavedTotal,
+                  ).grandTotal;
                   const totalDishes = tOrders.reduce(
                     (s, o) =>
                       s +
@@ -3309,218 +3496,183 @@ export default function DashboardPage() {
         )}
       </main>
 
-      {/* Malik-Only Settings Modal (Brand, Master Password & Outlet Profiles/Passwords) */}
-      {isMalikMode && showMalikSettingsModal && (
+      {/* GST / CGST Settings Modal (Single Outlet & Multiple Outlets) */}
+      {isOwner && showGstSettingsModal && (
         <div
-          onClick={() => !savingSettings && setShowMalikSettingsModal(false)}
-          className="fixed inset-0 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4 z-[1028] overscroll-none touch-none"
+          onClick={() => !savingGst && setShowGstSettingsModal(false)}
+          className="fixed inset-0 bg-black/65 backdrop-blur-xs flex items-center justify-center p-4 z-[1022] overscroll-none touch-none"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-3xl max-w-2xl w-full p-5 sm:p-6 shadow-2xl border border-slate-200 max-h-[90vh] overflow-y-auto overscroll-contain touch-pan-y"
+            className="bg-white rounded-3xl max-w-md w-full p-5 sm:p-6 shadow-2xl border border-slate-200 max-h-[90vh] overflow-y-auto overscroll-contain touch-pan-y"
           >
             <div className="flex items-center justify-between pb-3.5 border-b border-slate-200">
               <div>
                 <h3 className="text-base sm:text-lg font-extrabold text-slate-900 flex items-center gap-2">
-                  <Settings className="w-5 h-5 text-orange-600" /> Super Admin
-                  Settings
+                  <Settings className="w-5 h-5 text-orange-600" />
+                  <span>GST &amp; CGST Billing Settings</span>
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Manage brand profile, Master Password, and each outlet&apos;s
-                  login password
+                  Control whether food GST / CGST+SGST applies to bills &amp;
+                  receipts
                 </p>
               </div>
               <button
                 type="button"
-                disabled={savingSettings}
-                onClick={() => setShowMalikSettingsModal(false)}
+                disabled={savingGst}
+                onClick={() => setShowGstSettingsModal(false)}
                 className="p-2 rounded-full hover:bg-slate-100 text-slate-500"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form
-              onSubmit={handleSaveMalikSettings}
-              className="pt-4 space-y-5"
-            >
-              <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-3.5">
-                <p className="text-xs font-extrabold uppercase tracking-wider text-slate-600">
-                  Brand &amp; Master Security
-                </p>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
-                      Restaurant / Brand Name *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={settingsBrandName}
-                      onChange={(e) => setSettingsBrandName(e.target.value)}
-                      className="w-full px-3.5 py-2.5 bg-white border border-slate-200 focus:border-orange-500 rounded-xl text-sm outline-none"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
-                      Super Admin Master Password (Min 4 Chars) *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      minLength={4}
-                      value={settingsMasterPassword}
-                      onChange={(e) => setSettingsMasterPassword(e.target.value)}
-                      placeholder="Enter master password"
-                      className="w-full px-3.5 py-2.5 bg-white border border-slate-200 focus:border-orange-500 rounded-xl text-sm font-mono font-bold outline-none"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <div className="space-y-3">
-                <p className="text-xs font-extrabold uppercase tracking-wider text-slate-600">
-                  Outlet Profiles &amp; Branch Passwords ({editableOutlets.length})
-                </p>
-
-                <div className="space-y-3">
-                  {editableOutlets.map((out, index) => (
-                    <div
-                      key={out.id}
-                      className="bg-white border-2 border-slate-200 rounded-2xl p-3.5 space-y-3"
+            <form onSubmit={handleSaveGstSettings} className="pt-4 space-y-4">
+              {isMalikMode && ownerOutlets.length > 1 && (
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    Apply GST Setting To
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setGstTargetScope("current")}
+                      className={`py-2 px-3 rounded-xl border text-xs font-extrabold transition ${
+                        gstTargetScope === "current"
+                          ? "bg-orange-50 border-orange-500 text-orange-700"
+                          : "bg-white border-slate-200 text-slate-600"
+                      }`}
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-extrabold text-slate-900">
-                          Outlet #{index + 1}
-                        </span>
-                        <span className="text-[11px] font-mono text-slate-400">
-                          ID: {out.id.slice(0, 8)}
-                        </span>
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                        <div>
-                          <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                            Branch / Outlet Name *
-                          </label>
-                          <input
-                            type="text"
-                            required
-                            value={out.outlet_label}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              setEditableOutlets((prev) =>
-                                prev.map((item) =>
-                                  item.id === out.id
-                                    ? { ...item, outlet_label: val }
-                                    : item,
-                                ),
-                              );
-                            }}
-                            className="w-full px-3 py-2 border border-slate-200 focus:border-orange-500 rounded-xl text-xs font-semibold outline-none"
-                          />
-                        </div>
-
-                        <div>
-                          <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                            City *
-                          </label>
-                          <input
-                            type="text"
-                            required
-                            value={out.city}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              setEditableOutlets((prev) =>
-                                prev.map((item) =>
-                                  item.id === out.id
-                                    ? { ...item, city: val }
-                                    : item,
-                                ),
-                              );
-                            }}
-                            className="w-full px-3 py-2 border border-slate-200 focus:border-orange-500 rounded-xl text-xs font-semibold outline-none"
-                          />
-                        </div>
-
-                        <div>
-                          <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                            Tables *
-                          </label>
-                          <input
-                            type="number"
-                            min={1}
-                            max={100}
-                            required
-                            value={out.total_tables || ""}
-                            onChange={(e) => {
-                              const num = parseInt(e.target.value, 10) || 0;
-                              setEditableOutlets((prev) =>
-                                prev.map((item) =>
-                                  item.id === out.id
-                                    ? { ...item, total_tables: num }
-                                    : item,
-                                ),
-                              );
-                            }}
-                            className="w-full px-3 py-2 border border-slate-200 focus:border-orange-500 rounded-xl text-xs font-semibold outline-none"
-                          />
-                        </div>
-                      </div>
-
-                      <div>
-                        <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                          Branch Manager Password (Min 4 Chars) *
-                        </label>
-                        <input
-                          type="text"
-                          required
-                          minLength={4}
-                          value={out.login_password}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setEditableOutlets((prev) =>
-                              prev.map((item) =>
-                                item.id === out.id
-                                  ? { ...item, login_password: val }
-                                  : item,
-                              ),
-                            );
-                          }}
-                          placeholder="Set branch login password"
-                          className="w-full px-3 py-2 bg-orange-50/40 focus:bg-white border border-orange-300 focus:border-orange-500 rounded-xl text-xs font-mono font-bold outline-none"
-                        />
-                      </div>
-                    </div>
-                  ))}
+                      Current Outlet Only
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setGstTargetScope("all")}
+                      className={`py-2 px-3 rounded-xl border text-xs font-extrabold transition ${
+                        gstTargetScope === "all"
+                          ? "bg-slate-900 border-slate-900 text-white"
+                          : "bg-white border-slate-200 text-slate-600"
+                      }`}
+                    >
+                      All Linked Outlets ({ownerOutlets.length})
+                    </button>
+                  </div>
                 </div>
-              </div>
-
-              {settingsError && (
-                <p className="text-xs font-bold text-red-600 bg-red-50 py-2.5 px-3 rounded-xl text-center">
-                  {settingsError}
-                </p>
               )}
 
-              {settingsSuccess && (
-                <p className="text-xs font-bold text-emerald-700 bg-emerald-50 py-2.5 px-3 rounded-xl text-center">
-                  {settingsSuccess}
+              <div className="flex items-center justify-between gap-3 bg-slate-50 border border-slate-200 rounded-2xl p-3.5">
+                <div>
+                  <p className="text-xs font-extrabold text-slate-900">
+                    Enable GST / CGST on Bills
+                  </p>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    {draftGstEnabled
+                      ? "Tax will be calculated & printed on receipts"
+                      : "No GST added (0% tax billing)"}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={draftGstEnabled}
+                  onClick={() => setDraftGstEnabled((prev) => !prev)}
+                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ${
+                    draftGstEnabled ? "bg-emerald-600" : "bg-slate-300"
+                  }`}
+                >
+                  <span
+                    className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition duration-200 ${
+                      draftGstEnabled ? "translate-x-5" : "translate-x-0"
+                    }`}
+                  />
+                </button>
+              </div>
+
+              {draftGstEnabled && (
+                <div className="space-y-3">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      Total Food GST Rate (%)
+                    </label>
+                    <div className="relative">
+                      <Percent className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="number"
+                        step="0.1"
+                        min="0"
+                        max="28"
+                        value={draftGstRate}
+                        onChange={(e) => handleTotalGstRateChange(e.target.value)}
+                        className="w-full pl-10 pr-3.5 py-2.5 border border-slate-200 focus:border-orange-500 rounded-xl text-sm font-bold outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        CGST (%)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.05"
+                        min="0"
+                        max="14"
+                        value={draftCgstRate}
+                        onChange={(e) =>
+                          handleSplitRateChange("cgst", e.target.value)
+                        }
+                        className="w-full px-3.5 py-2.5 border border-slate-200 focus:border-orange-500 rounded-xl text-sm font-bold outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        SGST (%)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.05"
+                        min="0"
+                        max="14"
+                        value={draftSgstRate}
+                        onChange={(e) =>
+                          handleSplitRateChange("sgst", e.target.value)
+                        }
+                        className="w-full px-3.5 py-2.5 border border-slate-200 focus:border-orange-500 rounded-xl text-sm font-bold outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      GSTIN (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={20}
+                      value={draftGstin}
+                      onChange={(e) => setDraftGstin(e.target.value.toUpperCase())}
+                      placeholder="e.g. 08ABCDE1234F1Z5"
+                      className="w-full px-3.5 py-2.5 border border-slate-200 focus:border-orange-500 rounded-xl text-xs font-mono font-bold uppercase outline-none"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {gstSaveMsg && (
+                <p className="text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 py-2 px-3 rounded-xl text-center">
+                  {gstSaveMsg}
                 </p>
               )}
 
               <button
                 type="submit"
-                disabled={savingSettings}
-                className="w-full bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white font-extrabold py-3 rounded-xl text-xs shadow-sm flex items-center justify-center gap-1.5 transition"
+                disabled={savingGst}
+                className="w-full bg-orange-600 hover:bg-orange-700 disabled:opacity-50 text-white font-extrabold py-3 rounded-xl text-xs shadow-sm transition"
               >
-                <Save className="w-4 h-4 text-amber-400" />
-                <span>
-                  {savingSettings
-                    ? "Saving Settings..."
-                    : "Save All Changes ✓"}
-                </span>
+                {savingGst ? "Saving GST Settings..." : "Save GST Settings ✓"}
               </button>
             </form>
           </div>
@@ -3788,7 +3940,7 @@ export default function DashboardPage() {
           );
         })()}
 
-      {/* Malik-Only Add Outlet Modal (Password-Based) */}
+      {/* Malik-Only Add Outlet Modal */}
       {isMalikMode && showAddOutletModal && (
         <div className="fixed inset-0 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4 z-[1020] overscroll-none touch-none">
           <div className="bg-white rounded-3xl max-w-md w-full p-5 sm:p-6 shadow-2xl border border-slate-200 max-h-[90vh] overflow-y-auto overscroll-contain touch-pan-y">
@@ -3845,38 +3997,65 @@ export default function DashboardPage() {
                 />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Number of Tables *
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={100}
-                    required
-                    value={newOutletTables || ""}
-                    onChange={(e) =>
-                      setNewOutletTables(parseInt(e.target.value, 10) || 0)
-                    }
-                    className="w-full px-3.5 py-2.5 border border-slate-200 focus:border-orange-500 rounded-xl text-sm outline-none"
-                  />
-                </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Number of Tables *
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={100}
+                  required
+                  value={newOutletTables || ""}
+                  onChange={(e) =>
+                    setNewOutletTables(parseInt(e.target.value, 10) || 0)
+                  }
+                  className="w-full px-3.5 py-2.5 border border-slate-200 focus:border-orange-500 rounded-xl text-sm outline-none"
+                />
+              </div>
 
+              <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Branch Password (Min 4 Chars) *
+                    Branch PIN (6-Digit) *
                   </label>
                   <div className="relative">
                     <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                     <input
                       type="password"
-                      minLength={4}
+                      inputMode="numeric"
+                      maxLength={6}
                       required
-                      value={newOutletPassword}
-                      onChange={(e) => setNewOutletPassword(e.target.value)}
-                      placeholder="Set branch password"
-                      className="w-full pl-9 pr-3 py-2.5 border border-slate-200 focus:border-orange-500 rounded-xl text-sm font-semibold outline-none"
+                      value={newOutletOwnerPin}
+                      onChange={(e) =>
+                        setNewOutletOwnerPin(
+                          e.target.value.replace(/\D/g, "").slice(0, 6),
+                        )
+                      }
+                      placeholder="••••••"
+                      className="w-full pl-9 pr-3 py-2.5 border border-slate-200 focus:border-orange-500 rounded-xl text-sm font-bold tracking-widest outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Staff PIN (Optional)
+                  </label>
+                  <div className="relative">
+                    <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      maxLength={6}
+                      value={newOutletStaffPin}
+                      onChange={(e) =>
+                        setNewOutletStaffPin(
+                          e.target.value.replace(/\D/g, "").slice(0, 6),
+                        )
+                      }
+                      placeholder="••••••"
+                      className="w-full pl-9 pr-3 py-2.5 border border-slate-200 focus:border-orange-500 rounded-xl text-sm font-bold tracking-widest outline-none"
                     />
                   </div>
                 </div>
@@ -3954,7 +4133,7 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {isOwner && !isLifetimePlanActive && showUpgradeModal && (
+      {isOwner && showUpgradeModal && (
         <div className="fixed inset-0 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4 z-[1030] overscroll-none touch-none">
           <div className="bg-white rounded-3xl max-w-lg w-full p-5 sm:p-6 shadow-2xl max-h-[85vh] overflow-y-auto overscroll-contain touch-pan-y border border-slate-200">
             <div className="flex items-center justify-between pb-4 border-b border-slate-200">
@@ -4177,13 +4356,16 @@ export default function DashboardPage() {
                   Bills, Invoice Tracker &amp; Sales History
                 </h3>
                 <p className="text-[11px] sm:text-xs text-slate-500 mt-0.5">
-                  {session.restaurantName} • Track by Invoice No., Bill No.,
-                  UTR / Payment ID, Name, or Phone
+                  {session.restaurantName} • Tap any bill row to view full GST &amp;
+                  item breakdown
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => setShowSalesModal(false)}
+                onClick={() => {
+                  setExpandedSalesOrderId(null);
+                  setShowSalesModal(false);
+                }}
                 className="p-2 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 shrink-0"
               >
                 <X className="w-4 h-4 sm:w-5 sm:h-5" />
@@ -4313,79 +4495,200 @@ export default function DashboardPage() {
                   No matching bills or invoices found.
                 </p>
               ) : (
-                filteredSalesOrders.map((ord) => (
-                  <div
-                    key={ord.id}
-                    className="py-3 flex items-start justify-between gap-3 text-xs"
-                  >
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="font-extrabold text-slate-900">
-                          Table {ord.table_number}
-                        </span>
-                        <span className="text-[10px] font-mono font-extrabold bg-orange-50 text-orange-700 border border-orange-200 px-1.5 py-0.5 rounded">
-                          {ord.invoice_number ||
-                            `INV-${ord.id.slice(0, 6).toUpperCase()}`}
-                        </span>
-                        <span className="text-[10px] font-mono font-bold bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded">
-                          BILL-{ord.id.slice(0, 6).toUpperCase()}
-                        </span>
-                        <span className="text-[10px] text-slate-400">
-                          {new Date(ord.created_at).toLocaleString("en-IN", {
-                            day: "2-digit",
-                            month: "short",
-                            hour: "2-digit",
-                            minute: "2-digit",
-                          })}
-                        </span>
+                filteredSalesOrders.map((ord) => {
+                  const isExpanded = expandedSalesOrderId === ord.id;
+                  const rowSubtotal = getItemsSubtotalForOrders([ord]);
+                  const rowTax = computeBillTaxBreakdown(
+                    rowSubtotal,
+                    gstConfig,
+                    Number(ord.total_amount),
+                  );
+
+                  return (
+                    <div
+                      key={ord.id}
+                      onClick={() =>
+                        setExpandedSalesOrderId(isExpanded ? null : ord.id)
+                      }
+                      className={`py-3 px-2.5 rounded-xl cursor-pointer transition text-xs ${
+                        isExpanded
+                          ? "bg-orange-50/50 border border-orange-200/80 my-1"
+                          : "hover:bg-slate-50"
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-extrabold text-slate-900">
+                              Table {ord.table_number}
+                            </span>
+                            <span className="text-[10px] font-mono font-extrabold bg-orange-50 text-orange-700 border border-orange-200 px-1.5 py-0.5 rounded">
+                              {ord.invoice_number ||
+                                `INV-${ord.id.slice(0, 6).toUpperCase()}`}
+                            </span>
+                            <span className="text-[10px] font-mono font-bold bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded">
+                              BILL-{ord.id.slice(0, 6).toUpperCase()}
+                            </span>
+                            <span className="text-[10px] text-slate-400">
+                              {new Date(ord.created_at).toLocaleString("en-IN", {
+                                day: "2-digit",
+                                month: "short",
+                                hour: "2-digit",
+                                minute: "2-digit",
+                              })}
+                            </span>
+                          </div>
+
+                          {(ord.customer_name || ord.customer_phone) && (
+                            <p className="text-[11px] font-bold text-slate-700 flex flex-wrap items-center gap-2">
+                              {ord.customer_name && (
+                                <span className="flex items-center gap-1">
+                                  <User className="w-3 h-3 text-slate-400" />{" "}
+                                  {ord.customer_name}
+                                </span>
+                              )}
+                              {ord.customer_phone && (
+                                <span className="flex items-center gap-1">
+                                  <Phone className="w-3 h-3 text-slate-400" />{" "}
+                                  {ord.customer_phone}
+                                </span>
+                              )}
+                            </p>
+                          )}
+
+                          {ord.razorpay_payment_id && (
+                            <p className="text-[10px] font-mono text-emerald-700 font-bold">
+                              Payment / UTR Ref: {ord.razorpay_payment_id}
+                            </p>
+                          )}
+
+                          <p className="text-slate-600 leading-relaxed break-words">
+                            {ord.order_items
+                              ?.map((i) => `${i.quantity}× ${i.item_name}`)
+                              .join(", ")}
+                          </p>
+                        </div>
+
+                        <div className="flex flex-col items-end gap-1 shrink-0">
+                          <span className="font-extrabold text-slate-900 text-sm">
+                            ₹{Number(ord.total_amount).toLocaleString("en-IN")}
+                          </span>
+                          <div className="flex items-center gap-1">
+                            <span
+                              className={`uppercase text-[9px] font-extrabold px-2 py-0.5 rounded-md ${
+                                (ord.payment_method || "").toLowerCase() ===
+                                "upi"
+                                  ? "bg-blue-50 text-blue-700"
+                                  : "bg-emerald-50 text-emerald-700"
+                              }`}
+                            >
+                              {ord.payment_method || "CASH"}
+                            </span>
+                            {isExpanded ? (
+                              <ChevronUp className="w-3.5 h-3.5 text-slate-500" />
+                            ) : (
+                              <ChevronDown className="w-3.5 h-3.5 text-slate-500" />
+                            )}
+                          </div>
+                        </div>
                       </div>
 
-                      {(ord.customer_name || ord.customer_phone) && (
-                        <p className="text-[11px] font-bold text-slate-700 flex flex-wrap items-center gap-2">
-                          {ord.customer_name && (
-                            <span className="flex items-center gap-1">
-                              <User className="w-3 h-3 text-slate-400" />{" "}
-                              {ord.customer_name}
+                      {isExpanded && (
+                        <div className="mt-3 pt-3 border-t border-orange-200/70 bg-white rounded-xl p-3 space-y-2.5">
+                          <div className="flex items-center justify-between text-[11px]">
+                            <span className="font-extrabold uppercase tracking-wider text-slate-500">
+                              Bill &amp; Tax Breakdown
                             </span>
-                          )}
-                          {ord.customer_phone && (
-                            <span className="flex items-center gap-1">
-                              <Phone className="w-3 h-3 text-slate-400" />{" "}
-                              {ord.customer_phone}
+                            <span className="font-bold text-slate-600">
+                              Status: {ord.status.toUpperCase()}
                             </span>
+                          </div>
+
+                          {gstConfig.gstEnabled && gstConfig.gstin && (
+                            <div className="flex justify-between text-[11px] text-slate-600">
+                              <span>GSTIN</span>
+                              <span className="font-mono font-bold text-slate-800">
+                                {gstConfig.gstin}
+                              </span>
+                            </div>
                           )}
-                        </p>
+
+                          <div className="space-y-1 border-y border-slate-100 py-2">
+                            {(ord.order_items || []).map((it) => (
+                              <div
+                                key={it.id}
+                                className="flex justify-between text-[11px] text-slate-700"
+                              >
+                                <span>
+                                  <strong>{it.quantity}×</strong> {it.item_name}{" "}
+                                  <span className="text-slate-400">
+                                    (@ ₹{it.price})
+                                  </span>
+                                </span>
+                                <span className="font-bold text-slate-900">
+                                  ₹
+                                  {(
+                                    Number(it.price) * Number(it.quantity)
+                                  ).toLocaleString("en-IN")}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+
+                          <div className="space-y-1 text-[11px]">
+                            <div className="flex justify-between text-slate-600">
+                              <span>Items Subtotal</span>
+                              <span className="font-bold text-slate-900">
+                                ₹{rowTax.subtotal.toLocaleString("en-IN")}
+                              </span>
+                            </div>
+
+                            {rowTax.hasAppliedTax ? (
+                              <>
+                                <div className="flex justify-between text-slate-600">
+                                  <span>CGST ({rowTax.cgstRate}%)</span>
+                                  <span className="font-bold text-slate-900">
+                                    ₹{rowTax.cgstAmount.toLocaleString("en-IN")}
+                                  </span>
+                                </div>
+                                <div className="flex justify-between text-slate-600">
+                                  <span>SGST ({rowTax.sgstRate}%)</span>
+                                  <span className="font-bold text-slate-900">
+                                    ₹{rowTax.sgstAmount.toLocaleString("en-IN")}
+                                  </span>
+                                </div>
+                                <div className="flex justify-between text-emerald-700 font-bold">
+                                  <span>Total GST Applied</span>
+                                  <span>
+                                    ₹
+                                    {rowTax.totalGstAmount.toLocaleString(
+                                      "en-IN",
+                                    )}
+                                  </span>
+                                </div>
+                              </>
+                            ) : (
+                              <div className="flex justify-between text-slate-500">
+                                <span>GST</span>
+                                <span className="font-bold">₹0 (GST OFF)</span>
+                              </div>
+                            )}
+
+                            <div className="flex justify-between text-xs font-extrabold text-slate-900 pt-1.5 border-t border-slate-100">
+                              <span>Grand Total</span>
+                              <span>
+                                ₹
+                                {Number(ord.total_amount).toLocaleString(
+                                  "en-IN",
+                                )}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
                       )}
-
-                      {ord.razorpay_payment_id && (
-                        <p className="text-[10px] font-mono text-emerald-700 font-bold">
-                          Payment / UTR Ref: {ord.razorpay_payment_id}
-                        </p>
-                      )}
-
-                      <p className="text-slate-600 leading-relaxed break-words">
-                        {ord.order_items
-                          ?.map((i) => `${i.quantity}× ${i.item_name}`)
-                          .join(", ")}
-                      </p>
                     </div>
-
-                    <div className="flex flex-col items-end gap-1 shrink-0">
-                      <span className="font-extrabold text-slate-900 text-sm">
-                        ₹{ord.total_amount}
-                      </span>
-                      <span
-                        className={`uppercase text-[9px] font-extrabold px-2 py-0.5 rounded-md ${
-                          (ord.payment_method || "").toLowerCase() === "upi"
-                            ? "bg-blue-50 text-blue-700"
-                            : "bg-emerald-50 text-emerald-700"
-                        }`}
-                      >
-                        {ord.payment_method || "CASH"}
-                      </span>
-                    </div>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
           </div>
@@ -4560,14 +4863,35 @@ export default function DashboardPage() {
             )}
 
             {modalTableOrders.length > 0 && (
-              <div className="pt-3 border-t border-slate-200 space-y-3 shrink-0">
-                <div className="flex items-center justify-between font-extrabold text-base text-slate-900">
+              <div className="pt-3 border-t border-slate-200 space-y-2 shrink-0">
+                {gstConfig.gstEnabled && (
+                  <>
+                    <div className="flex items-center justify-between text-xs text-slate-600">
+                      <span>Items Subtotal</span>
+                      <span className="font-bold">₹{modalTableSubtotal}</span>
+                    </div>
+                    <div className="flex items-center justify-between text-xs text-slate-600">
+                      <span>CGST ({gstConfig.cgstRate}%)</span>
+                      <span className="font-bold">
+                        ₹{modalTaxBreakdown.cgstAmount}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-xs text-slate-600">
+                      <span>SGST ({gstConfig.sgstRate}%)</span>
+                      <span className="font-bold">
+                        ₹{modalTaxBreakdown.sgstAmount}
+                      </span>
+                    </div>
+                  </>
+                )}
+
+                <div className="flex items-center justify-between font-extrabold text-base text-slate-900 pt-1">
                   <span>Total Table Bill</span>
                   <span>₹{modalTableTotal}</span>
                 </div>
 
                 {isModalTableFullyPaid ? (
-                  <div className="space-y-2.5">
+                  <div className="space-y-2.5 pt-1">
                     <div className="bg-emerald-50 border border-emerald-300 text-emerald-800 rounded-xl p-2.5 text-center text-xs font-extrabold">
                       ✓ UPI Payment Marked Paid • Clear table only after guest
                       leaves
@@ -4586,7 +4910,7 @@ export default function DashboardPage() {
                     </button>
                   </div>
                 ) : (
-                  <div className="grid grid-cols-2 gap-2.5">
+                  <div className="grid grid-cols-2 gap-2.5 pt-1">
                     <button
                       type="button"
                       disabled={settling}
