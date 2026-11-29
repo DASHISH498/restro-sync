@@ -25,7 +25,6 @@ function createMainWindow() {
     }
   });
 
-  // Open external links (like Razorpay/help/docs) outside the POS window when appropriate
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith(LIVE_APP_URL) || url.startsWith("about:blank")) {
       return { action: "allow" };
@@ -37,7 +36,6 @@ function createMainWindow() {
   mainWindow.webContents.on(
     "did-fail-load",
     (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
-      // Ignore aborted navigations during reloads/redirects
       if (!isMainFrame || errorCode === -3) return;
 
       dialog.showErrorBox(

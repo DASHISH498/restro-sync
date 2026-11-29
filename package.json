@@ -8,7 +8,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "dist:win": "npm run build && node electron/prepare-standalone.js && electron-builder --win nsis"
+    "dist:win": "npx electron-builder --win nsis"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.2",
@@ -40,13 +40,6 @@
     "files": [
       "electron/**/*",
       "package.json"
-    ],
-    "extraResources": [
-      {
-        "from": "build-resources",
-        "to": ".",
-        "filter": ["**/*"]
-      }
     ],
     "win": {
       "target": "nsis"
