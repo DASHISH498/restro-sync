@@ -8,6 +8,9 @@ import {
   isRoleSessionActive,
   releaseRoleSessionIfOwner,
   clearLocalSessionToken,
+  stayLoggedInHere,
+  claimSingleRoleSession,
+  getLocalSessionToken,
 } from '@/lib/roleSessionGuard';
 import SessionReplacedDialog from '@/components/SessionReplacedDialog';
 import {
@@ -71,7 +74,7 @@ function KitchenDisplayContent() {
   const [stockItems, setStockItems] = useState<MenuStockItem[]>([]);
   const [loadingStock, setLoadingStock] = useState(false);
 
-  // Session Replaced 5s Dialog
+  // Session Replaced Dialog
   const [sessionReplaced, setSessionReplaced] = useState(false);
 
   const knownOrderIdsRef = useRef<Set<string>>(new Set());
@@ -80,13 +83,13 @@ function KitchenDisplayContent() {
   useEffect(() => {
     const raw = localStorage.getItem('restro_session');
     if (!raw) {
-      router.push('/');
+      router.replace('/');
       return;
     }
     try {
       const parsed: SessionData = JSON.parse(raw);
       if (parsed.restaurantId !== restaurantId) {
-        router.push('/');
+        router.replace('/');
         return;
       }
       setSession(parsed);
@@ -94,7 +97,7 @@ function KitchenDisplayContent() {
         setRestaurantName(parsed.restaurantName);
       }
     } catch {
-      router.push('/');
+      router.replace('/');
     }
   }, [restaurantId, router]);
 
@@ -103,17 +106,24 @@ function KitchenDisplayContent() {
 
     let cancelled = false;
     const activeRole = session.role;
+    const mountedAt = Date.now();
+    const STARTUP_GRACE_MS = 3500;
 
     const enforceSingleRole = async () => {
+      if (cancelled) return;
+      if (Date.now() - mountedAt < STARTUP_GRACE_MS) return;
+
+      const localToken = getLocalSessionToken(session.restaurantId, activeRole);
+      if (!localToken) {
+        await claimSingleRoleSession(session.restaurantId, activeRole);
+        return;
+      }
+
       const stillActive = await isRoleSessionActive(session.restaurantId, activeRole);
       if (!stillActive && !cancelled) {
-        localStorage.removeItem('restro_session');
-        clearLocalSessionToken();
         setSessionReplaced(true);
       }
     };
-
-    enforceSingleRole();
 
     const sessionChannel = supabase
       .channel(`kitchen-single-session-${session.restaurantId}-${activeRole}`)
@@ -134,12 +144,14 @@ function KitchenDisplayContent() {
       )
       .subscribe();
 
-    const pollTimer = setInterval(enforceSingleRole, 5000);
+    const initialTimer = setTimeout(enforceSingleRole, STARTUP_GRACE_MS);
+    const pollTimer = setInterval(enforceSingleRole, 7000);
 
     return () => {
       cancelled = true;
-      supabase.removeChannel(sessionChannel);
+      clearTimeout(initialTimer);
       clearInterval(pollTimer);
+      supabase.removeChannel(sessionChannel);
     };
   }, [session?.restaurantId, session?.role]);
 
@@ -298,9 +310,10 @@ function KitchenDisplayContent() {
   const handleLogout = async () => {
     if (restaurantId && session?.role) {
       await releaseRoleSessionIfOwner(restaurantId, session.role);
+      clearLocalSessionToken(restaurantId, session.role);
     }
     localStorage.removeItem('restro_session');
-    router.push('/');
+    router.replace('/');
   };
 
   const getMinutesAgo = (isoDate: string) => {
@@ -585,7 +598,18 @@ function KitchenDisplayContent() {
       <SessionReplacedDialog
         open={sessionReplaced}
         role={session.role}
-        onComplete={() => {
+        onStayLoggedIn={async () => {
+          if (!session?.restaurantId || !session?.role) return;
+          await stayLoggedInHere(session.restaurantId, session.role);
+          setSessionReplaced(false);
+          fetchKitchenOrders();
+        }}
+        onComplete={async () => {
+          if (session?.restaurantId && session?.role) {
+            await releaseRoleSessionIfOwner(session.restaurantId, session.role);
+            clearLocalSessionToken(session.restaurantId, session.role);
+          }
+          localStorage.removeItem('restro_session');
           window.location.replace('/');
         }}
       />

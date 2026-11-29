@@ -489,6 +489,27 @@ export default function HomePage() {
   }, [showRegisterModal, showLoginLookupModal, limitDialog.open, selectedRestaurant]);
 
   useEffect(() => {
+    // Auto-resume existing persistent session unless user explicitly logged out
+    try {
+      const existingRaw = localStorage.getItem('restro_session');
+      if (existingRaw) {
+        const existingSession = JSON.parse(existingRaw) as {
+          restaurantId?: string;
+          role?: 'owner' | 'staff';
+        };
+        if (existingSession?.restaurantId) {
+          if (existingSession.role === 'staff') {
+            router.replace(`/kitchen/${existingSession.restaurantId}`);
+            return;
+          }
+          router.replace('/dashboard');
+          return;
+        }
+      }
+    } catch {
+      // Ignore malformed stored session
+    }
+
     setSelectedRestaurant(null);
     setShowLoginLookupModal(false);
     setIsSuperAdminLoginToggle(false);
@@ -520,7 +541,7 @@ export default function HomePage() {
     };
 
     fetchRestaurants();
-  }, []);
+  }, [router]);
 
   const handleDesktopAppDownload = async (platform: 'windows' | 'mac') => {
     const platformLabel = platform === 'windows' ? 'Windows' : 'Mac';
@@ -833,7 +854,6 @@ export default function HomePage() {
     const anyLifetime = matches.some((r) => isLifetimePlanRecord(r));
     setLoginMatchedLifetime(anyLifetime);
 
-    // Single-outlet accounts are ONLY allowed in normal login (Super Admin toggle OFF)
     if (isSuperAdminLoginToggle && multiMatches.length === 0) {
       setLoggingInDirect(false);
       setLoginLookupError(GENERIC_LOGIN_ERROR);
@@ -868,7 +888,6 @@ export default function HomePage() {
       enteredSecret.length >= 4 &&
       enteredSecret === configuredMaster;
 
-    // 1) Super Admin Toggle ON (Multiple Outlets)
     if (isSuperAdminLoginToggle && primaryMulti) {
       if (matchesMasterPassword) {
         if (typeof window !== 'undefined') {
@@ -902,7 +921,6 @@ export default function HomePage() {
       return;
     }
 
-    // 2) Normal Login (Super Admin Toggle OFF)
     if (multiMatches.length > 0 && matchesMasterPassword) {
       setLoggingInDirect(false);
       setLoginLookupError(GENERIC_LOGIN_ERROR);
