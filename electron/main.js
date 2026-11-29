@@ -1,8 +1,10 @@
 const path = require("path");
 const { app, BrowserWindow, dialog, shell } = require("electron");
 
+const path = require("path");
 const LIVE_APP_URL = "https://restro-sync-sable.vercel.app";
 const APP_ICON_PATH = path.join(__dirname, "icon.ico");
+
 
 let mainWindow = null;
 
