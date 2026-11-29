@@ -1,6 +1,8 @@
+const path = require("path");
 const { app, BrowserWindow, dialog, shell } = require("electron");
 
 const LIVE_APP_URL = "https://restro-sync-sable.vercel.app";
+const APP_ICON_PATH = path.join(__dirname, "icon.ico");
 
 let mainWindow = null;
 
@@ -11,6 +13,7 @@ function createMainWindow() {
     minWidth: 1024,
     minHeight: 680,
     title: "RestroSync POS",
+    icon: APP_ICON_PATH,
     autoHideMenuBar: true,
     show: false,
     webPreferences: {
