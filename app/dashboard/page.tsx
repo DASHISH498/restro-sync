@@ -9,6 +9,8 @@ import {
   releaseRoleSessionIfOwner,
   clearLocalSessionToken,
   stayLoggedInHere,
+  claimSingleRoleSession,
+  getLocalSessionToken,
 } from "@/lib/roleSessionGuard";
 import {
   getMultiOutletCapabilities,
@@ -391,7 +393,12 @@ function computeBillTaxBreakdown(
 
 function isOnlineMethod(method?: string): boolean {
   const m = (method || "").toLowerCase();
-  return m.includes("upi") || m.includes("card") || m.includes("online") || m.includes("split");
+  return (
+    m.includes("upi") ||
+    m.includes("card") ||
+    m.includes("online") ||
+    m.includes("split")
+  );
 }
 
 export default function DashboardPage() {
@@ -537,8 +544,7 @@ export default function DashboardPage() {
     rzpKeySecret: "",
   });
 
-  // 1-Hour Inactivity Modal & Session Replaced Dialog
-  const [showInactivityModal, setShowInactivityModal] = useState(false);
+  // Session Replaced Dialog
   const [sessionReplaced, setSessionReplaced] = useState(false);
 
   const multiCaps = getMultiOutletCapabilities(
@@ -633,7 +639,6 @@ export default function DashboardPage() {
       showGstSettingsModal ||
       showStockModal ||
       selectedTableModal !== null ||
-      showInactivityModal ||
       sessionReplaced;
 
     if (anyModalOpen) {
@@ -658,21 +663,27 @@ export default function DashboardPage() {
     showGstSettingsModal,
     showStockModal,
     selectedTableModal,
-    showInactivityModal,
     sessionReplaced,
   ]);
 
-  // SINGLE OWNER SESSION GUARD
+  // PERSISTENT SINGLE OWNER SESSION GUARD (stays logged in across restarts until another login replaces it)
   useEffect(() => {
     if (!session?.restaurantId || session.role !== "owner") return;
 
     let cancelled = false;
     const mountedAt = Date.now();
-    const STARTUP_GRACE_MS = 3000;
+    const STARTUP_GRACE_MS = 3500;
 
     const enforceSingleOwner = async () => {
       if (cancelled) return;
       if (Date.now() - mountedAt < STARTUP_GRACE_MS) return;
+
+      const localToken = getLocalSessionToken(session.restaurantId, "owner");
+      if (!localToken) {
+        // Restore persistent token for this device if missing so user stays logged in
+        await claimSingleRoleSession(session.restaurantId, "owner");
+        return;
+      }
 
       const stillActive = await isRoleSessionActive(
         session.restaurantId,
@@ -688,14 +699,29 @@ export default function DashboardPage() {
       .on(
         "postgres_changes",
         {
-          event: "*",
+          event: "INSERT",
           schema: "public",
           table: "active_role_sessions",
           filter: `restaurant_id=eq.${session.restaurantId}`,
         },
         (payload) => {
           const row = payload.new as { role?: string } | null;
-          if (!row || row.role === "owner") {
+          if (row?.role === "owner") {
+            enforceSingleOwner();
+          }
+        },
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "UPDATE",
+          schema: "public",
+          table: "active_role_sessions",
+          filter: `restaurant_id=eq.${session.restaurantId}`,
+        },
+        (payload) => {
+          const row = payload.new as { role?: string } | null;
+          if (row?.role === "owner") {
             enforceSingleOwner();
           }
         },
@@ -703,59 +729,13 @@ export default function DashboardPage() {
       .subscribe();
 
     const initialTimer = setTimeout(enforceSingleOwner, STARTUP_GRACE_MS);
-    const pollTimer = setInterval(enforceSingleOwner, 6000);
+    const pollTimer = setInterval(enforceSingleOwner, 7000);
 
     return () => {
       cancelled = true;
       clearTimeout(initialTimer);
       clearInterval(pollTimer);
       supabase.removeChannel(sessionChannel);
-    };
-  }, [session?.restaurantId, session?.role]);
-
-  // 1-HOUR INACTIVITY AUTO LOGOUT
-  useEffect(() => {
-    if (!session?.restaurantId || session.role !== "owner") return;
-
-    const INACTIVITY_LIMIT_MS = 60 * 60 * 1000;
-    let inactivityTimer: ReturnType<typeof setTimeout>;
-
-    const triggerInactivityLogout = async () => {
-      await releaseRoleSessionIfOwner(session.restaurantId, "owner");
-      localStorage.removeItem("restro_session");
-      localStorage.removeItem(MALIK_VAULT_UNLOCKED_KEY);
-      setIsMalikMode(false);
-      setShowInactivityModal(true);
-    };
-
-    const resetInactivityTimer = () => {
-      clearTimeout(inactivityTimer);
-      inactivityTimer = setTimeout(
-        triggerInactivityLogout,
-        INACTIVITY_LIMIT_MS,
-      );
-    };
-
-    const activityEvents = [
-      "mousemove",
-      "mousedown",
-      "keydown",
-      "touchstart",
-      "scroll",
-      "click",
-    ];
-
-    activityEvents.forEach((event) =>
-      window.addEventListener(event, resetInactivityTimer, { passive: true }),
-    );
-
-    resetInactivityTimer();
-
-    return () => {
-      clearTimeout(inactivityTimer);
-      activityEvents.forEach((event) =>
-        window.removeEventListener(event, resetInactivityTimer),
-      );
     };
   }, [session?.restaurantId, session?.role]);
 
@@ -5486,34 +5466,6 @@ export default function DashboardPage() {
                 ))
               )}
             </div>
-          </div>
-        </div>
-      )}
-
-      {showInactivityModal && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 z-[999]">
-          <div className="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl text-center space-y-4 border border-slate-200">
-            <div className="w-12 h-12 rounded-2xl bg-amber-100 text-amber-600 flex items-center justify-center mx-auto">
-              <Clock className="w-6 h-6" />
-            </div>
-
-            <div>
-              <h3 className="text-lg font-extrabold text-slate-900">
-                Session Expired (1 Hour Inactive)
-              </h3>
-              <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">
-                For your security, you were automatically logged out from the
-                Owner Dashboard after 1 hour of inactivity.
-              </p>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => router.push("/")}
-              className="w-full bg-orange-600 hover:bg-orange-700 text-white font-extrabold py-3 rounded-xl text-xs shadow-sm transition"
-            >
-              Login Again &rarr;
-            </button>
           </div>
         </div>
       )}
