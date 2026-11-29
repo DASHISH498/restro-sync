@@ -556,7 +556,15 @@ export default function DashboardPage() {
     session?.outletMode,
   );
 
+  const isLifetimePlan =
+    (subInfo.planType || "").toLowerCase().includes("lifetime") ||
+    (subInfo.selectedPlan || "").toLowerCase().includes("lifetime") ||
+    (subInfo.status || "").toLowerCase() === "lifetime" ||
+    subInfo.selectedPlan.includes("37,199") ||
+    subInfo.selectedPlan.includes("19,999");
+
   const openUpgradeForMultiFeature = (reason: string) => {
+    if (isLifetimePlan) return;
     setUpgradeErrorMsg(reason);
     setUpgradeModeTab("multiple");
     setShowUpgradeModal(true);
@@ -685,7 +693,6 @@ export default function DashboardPage() {
 
       const localToken = getLocalSessionToken(session.restaurantId, "owner");
       if (!localToken) {
-        // Restore persistent token for this device if missing so user stays logged in
         await claimSingleRoleSession(session.restaurantId, "owner");
         return;
       }
@@ -818,7 +825,14 @@ export default function DashboardPage() {
       let daysLeft = TRIAL_DURATION_DAYS;
       let isExpired = false;
 
-      if (restData.trial_ends_at) {
+      const recordIsLifetime =
+        planType.toLowerCase().includes("lifetime") ||
+        selectedPlan.toLowerCase().includes("lifetime") ||
+        status.toLowerCase() === "lifetime" ||
+        selectedPlan.includes("37,199") ||
+        selectedPlan.includes("19,999");
+
+      if (!recordIsLifetime && restData.trial_ends_at) {
         const diffMs = new Date(restData.trial_ends_at).getTime() - Date.now();
         daysLeft = Math.max(0, Math.ceil(diffMs / (1000 * 60 * 60 * 24)));
         if (isTrialExpiredRecord(restData)) {
@@ -828,7 +842,7 @@ export default function DashboardPage() {
 
       setSubInfo({ status, planType, selectedPlan, daysLeft, isExpired });
 
-      if (isExpired && session.role === "owner") {
+      if (isExpired && session.role === "owner" && !recordIsLifetime) {
         setUpgradeErrorMsg(
           "Your 7-day free trial has ended (8th day). Please complete payment below to continue.",
         );
@@ -1479,6 +1493,7 @@ export default function DashboardPage() {
     localStorage.removeItem(MALIK_VAULT_UNLOCKED_KEY);
     if (session?.restaurantId) {
       await releaseRoleSessionIfOwner(session.restaurantId, "owner");
+      clearLocalSessionToken(session.restaurantId, "owner");
     }
     localStorage.removeItem("restro_session");
     router.push("/");
@@ -2476,7 +2491,9 @@ export default function DashboardPage() {
                 >
                   <ShieldCheck className="w-3 h-3" />{" "}
                   {isMalikMode
-                    ? `Malik • ${multiCaps.tierName}`
+                    ? isLifetimePlan
+                      ? "Malik • Lifetime"
+                      : `Malik • ${multiCaps.tierName}`
                     : isMultiOutletMode
                       ? "Branch Manager"
                       : "Owner"}
@@ -2533,18 +2550,20 @@ export default function DashboardPage() {
                   )}
                 </button>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setUpgradeErrorMsg(null);
-                    setUpgradeModeTab("multiple");
-                    setShowUpgradeModal(true);
-                  }}
-                  className="bg-slate-900 hover:bg-slate-800 text-white px-3 py-1.5 rounded-xl text-xs font-extrabold flex items-center gap-1.5 whitespace-nowrap transition"
-                >
-                  <Crown className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                  <span>Upgrade Plan</span>
-                </button>
+                {!isLifetimePlan && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUpgradeErrorMsg(null);
+                      setUpgradeModeTab("multiple");
+                      setShowUpgradeModal(true);
+                    }}
+                    className="bg-slate-900 hover:bg-slate-800 text-white px-3 py-1.5 rounded-xl text-xs font-extrabold flex items-center gap-1.5 whitespace-nowrap transition"
+                  >
+                    <Crown className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                    <span>Upgrade Plan</span>
+                  </button>
+                )}
 
                 <button
                   type="button"
@@ -2649,7 +2668,7 @@ export default function DashboardPage() {
           </div>
         )}
 
-        {isOwner && subInfo.status !== "active" && (
+        {isOwner && subInfo.status !== "active" && !isLifetimePlan && (
           <section
             className={`rounded-2xl p-4 border flex flex-wrap items-center justify-between gap-3 shadow-sm ${
               subInfo.isExpired
@@ -4371,7 +4390,7 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {isOwner && showUpgradeModal && (
+      {isOwner && showUpgradeModal && !isLifetimePlan && (
         <div className="fixed inset-0 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4 z-[1030] overscroll-none touch-none">
           <div className="bg-white rounded-3xl max-w-lg w-full p-5 sm:p-6 shadow-2xl max-h-[85vh] overflow-y-auto overscroll-contain touch-pan-y border border-slate-200">
             <div className="flex items-center justify-between pb-4 border-b border-slate-200">
@@ -5505,10 +5524,10 @@ export default function DashboardPage() {
         onComplete={async () => {
           if (session?.restaurantId) {
             await releaseRoleSessionIfOwner(session.restaurantId, "owner");
+            clearLocalSessionToken(session.restaurantId, "owner");
           }
           localStorage.removeItem("restro_session");
           localStorage.removeItem(MALIK_VAULT_UNLOCKED_KEY);
-          clearLocalSessionToken(session?.restaurantId, "owner");
           window.location.replace("/");
         }}
       />
