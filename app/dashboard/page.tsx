@@ -335,8 +335,9 @@ function computeBillTaxBreakdown(
 
     const grandTotal = Math.round(savedTotal * 100) / 100;
     const roundOffAmount =
-      Math.round((grandTotal - (cleanSubtotal + cgstAmount + sgstAmount)) * 100) /
-      100;
+      Math.round(
+        (grandTotal - (cleanSubtotal + cgstAmount + sgstAmount)) * 100,
+      ) / 100;
 
     return {
       subtotal: cleanSubtotal,
@@ -423,7 +424,9 @@ export default function DashboardPage() {
     gstin: "",
   });
   const [showGstSettingsModal, setShowGstSettingsModal] = useState(false);
-  const [gstTargetScope, setGstTargetScope] = useState<"current" | "all">("current");
+  const [gstTargetScope, setGstTargetScope] = useState<"current" | "all">(
+    "current",
+  );
   const [draftGstEnabled, setDraftGstEnabled] = useState(false);
   const [draftGstRate, setDraftGstRate] = useState<string>("5");
   const [draftCgstRate, setDraftCgstRate] = useState<string>("2.5");
@@ -504,9 +507,9 @@ export default function DashboardPage() {
   // Branch Bills & Sales Modal
   const [todayIso, setTodayIso] = useState<string>("");
   const [showSalesModal, setShowSalesModal] = useState(false);
-  const [expandedSalesOrderId, setExpandedSalesOrderId] = useState<string | null>(
-    null,
-  );
+  const [expandedSalesOrderId, setExpandedSalesOrderId] = useState<
+    string | null
+  >(null);
   const [salesFilter, setSalesFilter] = useState<
     "today" | "7days" | "all" | "custom"
   >("today");
@@ -597,7 +600,9 @@ export default function DashboardPage() {
       }
 
       try {
-        const rawGst = localStorage.getItem(getGstStorageKey(parsed.restaurantId));
+        const rawGst = localStorage.getItem(
+          getGstStorageKey(parsed.restaurantId),
+        );
         if (rawGst) {
           const parsedGst = JSON.parse(rawGst) as Partial<GstConfig>;
           setGstConfig((prev) => ({
@@ -985,7 +990,9 @@ export default function DashboardPage() {
 
   const handleOpenGstSettingsModal = () => {
     if (!session) return;
-    setGstTargetScope(isMalikMode && ownerOutlets.length > 1 ? "all" : "current");
+    setGstTargetScope(
+      isMalikMode && ownerOutlets.length > 1 ? "all" : "current",
+    );
     setDraftGstEnabled(gstConfig.gstEnabled);
     setDraftGstRate(String(gstConfig.gstRate ?? 5));
     setDraftCgstRate(String(gstConfig.cgstRate ?? 2.5));
@@ -1032,7 +1039,9 @@ export default function DashboardPage() {
     const cleanGstin = draftGstin.trim().toUpperCase();
 
     if (draftGstEnabled && cleanGstRate <= 0) {
-      setGstSaveMsg("Please enter a valid GST / CGST+SGST rate greater than 0%.");
+      setGstSaveMsg(
+        "Please enter a valid GST / CGST+SGST rate greater than 0%.",
+      );
       return;
     }
 
@@ -1584,7 +1593,10 @@ export default function DashboardPage() {
     const parsed = parseFloat(val);
     if (!Number.isNaN(parsed) && parsed >= 0) {
       const clamped = Math.min(totalBill, Math.round(parsed * 100) / 100);
-      const remCash = Math.max(0, Math.round((totalBill - clamped) * 100) / 100);
+      const remCash = Math.max(
+        0,
+        Math.round((totalBill - clamped) * 100) / 100,
+      );
       setSplitCashAmount(String(remCash));
     }
   };
@@ -1595,8 +1607,10 @@ export default function DashboardPage() {
     const parsed = parseFloat(val);
     if (!Number.isNaN(parsed) && parsed >= 0) {
       const clamped = Math.min(totalBill, Math.round(parsed * 100) / 100);
-      const remOnline =
-        Math.max(0, Math.round((totalBill - clamped) * 100) / 100);
+      const remOnline = Math.max(
+        0,
+        Math.round((totalBill - clamped) * 100) / 100,
+      );
       setSplitOnlineAmount(String(remOnline));
     }
   };
@@ -2482,7 +2496,9 @@ export default function DashboardPage() {
               <p className="text-[11px] text-slate-500">
                 {isMalikMode
                   ? `${outletsForDisplay.length} Linked Outlet(s) • ${subInfo.selectedPlan}`
-                  : `${session.city} • ${actualTablesCount} Tables • ${subInfo.selectedPlan}`}
+                  : isMultiOutletMode
+                    ? `${session.city} • ${actualTablesCount} Tables`
+                    : `${session.city} • ${actualTablesCount} Tables • ${subInfo.selectedPlan}`}
               </p>
             </div>
           </div>
@@ -2915,8 +2931,8 @@ export default function DashboardPage() {
                       </span>
                     </div>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      Customer Name, Mobile Number, Ordered Items, Table No., and
-                      Cash/UPI Payment Details
+                      Customer Name, Mobile Number, Ordered Items, Table No.,
+                      and Cash/UPI Payment Details
                     </p>
                   </div>
 
@@ -3071,7 +3087,8 @@ export default function DashboardPage() {
 
                           <div className="flex sm:flex-col items-center sm:items-end justify-between gap-1.5 shrink-0 pt-1 sm:pt-0">
                             <span className="text-base font-extrabold text-slate-900">
-                              ₹{Number(ord.total_amount).toLocaleString("en-IN")}
+                              ₹
+                              {Number(ord.total_amount).toLocaleString("en-IN")}
                             </span>
                             <span
                               className={`uppercase text-[10px] font-extrabold px-2.5 py-1 rounded-lg border ${
@@ -3357,8 +3374,8 @@ export default function DashboardPage() {
                   </div>
                   <div>
                     <p className="font-extrabold text-sm">
-                      {readyToServeCount} Order{readyToServeCount > 1 ? "s" : ""}{" "}
-                      Ready in Kitchen!
+                      {readyToServeCount} Order
+                      {readyToServeCount > 1 ? "s" : ""} Ready in Kitchen!
                     </p>
                     <p className="text-xs text-emerald-100">
                       Tables:{" "}
@@ -3388,8 +3405,8 @@ export default function DashboardPage() {
                     Live Floor &amp; Table Status
                   </h2>
                   <p className="text-xs text-slate-500">
-                    Click a Free table to take an order; once guests leave, click
-                    an Occupied table to mark it Free.
+                    Click a Free table to take an order; once guests leave,
+                    click an Occupied table to mark it Free.
                   </p>
                 </div>
 
@@ -3435,10 +3452,8 @@ export default function DashboardPage() {
                   const totalDishes = tOrders.reduce(
                     (s, o) =>
                       s +
-                      (o.order_items?.reduce(
-                        (sum, i) => sum + i.quantity,
-                        0,
-                      ) || 0),
+                      (o.order_items?.reduce((sum, i) => sum + i.quantity, 0) ||
+                        0),
                     0,
                   );
                   const isTableFullyPaid =
@@ -3820,7 +3835,9 @@ export default function DashboardPage() {
                         min="0"
                         max="28"
                         value={draftGstRate}
-                        onChange={(e) => handleTotalGstRateChange(e.target.value)}
+                        onChange={(e) =>
+                          handleTotalGstRateChange(e.target.value)
+                        }
                         className="w-full pl-10 pr-3.5 py-2.5 border border-slate-200 focus:border-orange-500 rounded-xl text-sm font-bold outline-none"
                       />
                     </div>
@@ -3870,7 +3887,9 @@ export default function DashboardPage() {
                       type="text"
                       maxLength={20}
                       value={draftGstin}
-                      onChange={(e) => setDraftGstin(e.target.value.toUpperCase())}
+                      onChange={(e) =>
+                        setDraftGstin(e.target.value.toUpperCase())
+                      }
                       placeholder="e.g. 08ABCDE1234F1Z5"
                       className="w-full px-3.5 py-2.5 border border-slate-200 focus:border-orange-500 rounded-xl text-xs font-mono font-bold uppercase outline-none"
                     />
@@ -4040,7 +4059,9 @@ export default function DashboardPage() {
                               disabled={
                                 restoringOutletId === activeArchived.outlet.id
                               }
-                              onClick={() => handleRestoreOutlet(activeArchived)}
+                              onClick={() =>
+                                handleRestoreOutlet(activeArchived)
+                              }
                               className={`text-xs font-extrabold px-3 py-1.5 rounded-xl flex items-center gap-1.5 transition ${
                                 multiCaps.canRestoreDeletedOutlet
                                   ? "bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white"
@@ -4573,8 +4594,8 @@ export default function DashboardPage() {
                   Bills, Invoice Tracker &amp; Sales History
                 </h3>
                 <p className="text-[11px] sm:text-xs text-slate-500 mt-0.5">
-                  {session.restaurantName} • Tap any bill row to view full GST &amp;
-                  item breakdown
+                  {session.restaurantName} • Tap any bill row to view full GST
+                  &amp; item breakdown
                 </p>
               </div>
               <button
@@ -4747,12 +4768,15 @@ export default function DashboardPage() {
                               BILL-{ord.id.slice(0, 6).toUpperCase()}
                             </span>
                             <span className="text-[10px] text-slate-400">
-                              {new Date(ord.created_at).toLocaleString("en-IN", {
-                                day: "2-digit",
-                                month: "short",
-                                hour: "2-digit",
-                                minute: "2-digit",
-                              })}
+                              {new Date(ord.created_at).toLocaleString(
+                                "en-IN",
+                                {
+                                  day: "2-digit",
+                                  month: "short",
+                                  hour: "2-digit",
+                                  minute: "2-digit",
+                                },
+                              )}
                             </span>
                           </div>
 
@@ -5289,8 +5313,7 @@ export default function DashboardPage() {
                             const halfO =
                               Math.round((modalTableTotal / 2) * 100) / 100;
                             const halfC =
-                              Math.round((modalTableTotal - halfO) * 100) /
-                              100;
+                              Math.round((modalTableTotal - halfO) * 100) / 100;
                             setSplitOnlineAmount(String(halfO));
                             setSplitCashAmount(String(halfC));
                           }
