@@ -17,8 +17,6 @@ import {
   X,
 } from "lucide-react";
 
-export const dynamic = "force-dynamic";
-
 interface RestaurantInfo {
   id: string;
   name: string;
