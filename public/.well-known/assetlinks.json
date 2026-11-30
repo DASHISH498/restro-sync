@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "app.vercel.restro_sync_sable.twa",
+      "sha256_cert_fingerprints": [
+        "17:3D:1D:39:35:AA:A8:72:D0:77:8A:78:E2:C4:92:DD:FE:4C:2B:B8:1E:97:1A:92:52:C9:A1:66:A9:7F:2B:55"
+      ]
+    }
+  }
+]
