@@ -1,281 +1,206 @@
-'use client';
+"use client";
 
-import React, { useState, useEffect, useCallback, useRef, Suspense } from 'react';
-import Link from 'next/link';
-import { useParams, useRouter } from 'next/navigation';
-import { supabase } from '@/lib/supabase';
-import {
-  isRoleSessionActive,
-  releaseRoleSessionIfOwner,
-  clearLocalSessionToken,
-  stayLoggedInHere,
-  claimSingleRoleSession,
-  getLocalSessionToken,
-} from '@/lib/roleSessionGuard';
-import SessionReplacedDialog from '@/components/SessionReplacedDialog';
+import React, { useState, useEffect, useCallback, useRef } from "react";
+import { useParams, useRouter } from "next/navigation";
+import { supabase } from "@/lib/supabase";
 import {
   ChefHat,
-  ArrowLeft,
-  Clock,
-  Flame,
-  CheckCircle2,
   Volume2,
   VolumeX,
+  PackageCheck,
   RefreshCw,
   LogOut,
-  PackageCheck,
+  CheckCircle2,
+  Clock,
+  Utensils,
   X,
-} from 'lucide-react';
+} from "lucide-react";
 
-interface SessionData {
-  restaurantId: string;
-  restaurantName: string;
-  city: string;
-  totalTables: number;
-  role: 'owner' | 'staff';
+interface RestaurantInfo {
+  id: string;
+  name: string;
+  city?: string | null;
+  outlet_mode?: string | null;
+  outlet_label?: string | null;
 }
 
-interface OrderItem {
+interface OrderItemRow {
   id: string;
   item_name: string;
   quantity: number;
-  notes: string | null;
+  price: number;
+  notes?: string | null;
 }
 
 interface KitchenOrder {
   id: string;
   table_number: number;
-  status: 'pending' | 'preparing' | 'ready' | 'completed';
+  status: "pending" | "preparing" | "ready" | "served" | "completed";
+  customer_name?: string | null;
+  invoice_number?: string | null;
   created_at: string;
-  order_items: OrderItem[];
+  order_items: OrderItemRow[];
 }
 
 interface MenuStockItem {
   id: string;
   name: string;
   category: string;
+  is_veg?: boolean | null;
   is_available: boolean;
 }
 
-function KitchenDisplayContent() {
+export default function KitchenDisplayPage() {
   const params = useParams();
   const router = useRouter();
-  const restaurantId = params.restaurantId as string;
+  const restaurantId = params?.restaurantId as string;
 
-  const [session, setSession] = useState<SessionData | null>(null);
-  const [restaurantName, setRestaurantName] = useState('Kitchen Display');
+  const [restaurant, setRestaurant] = useState<RestaurantInfo | null>(null);
   const [orders, setOrders] = useState<KitchenOrder[]>([]);
   const [loading, setLoading] = useState(true);
-  const [soundEnabled, setSoundEnabled] = useState(true);
-  const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
 
-  // Stock Toggle Modal (Kitchen Staff + Owner)
+  const [soundEnabled, setSoundEnabled] = useState(true);
+  const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
+
+  // Stock Modal
   const [showStockModal, setShowStockModal] = useState(false);
   const [stockItems, setStockItems] = useState<MenuStockItem[]>([]);
   const [loadingStock, setLoadingStock] = useState(false);
 
-  // Session Replaced Dialog
-  const [sessionReplaced, setSessionReplaced] = useState(false);
+  const prevPendingIdsRef = useRef<Set<string>>(new Set());
+  const isFirstLoadRef = useRef(true);
 
-  const knownOrderIdsRef = useRef<Set<string>>(new Set());
-  const isInitialLoadRef = useRef(true);
-
-  useEffect(() => {
-    const raw = localStorage.getItem('restro_session');
-    if (!raw) {
-      router.replace('/');
-      return;
-    }
-    try {
-      const parsed: SessionData = JSON.parse(raw);
-      if (parsed.restaurantId !== restaurantId) {
-        router.replace('/');
-        return;
-      }
-      setSession(parsed);
-      if (parsed.restaurantName) {
-        setRestaurantName(parsed.restaurantName);
-      }
-    } catch {
-      router.replace('/');
-    }
-  }, [restaurantId, router]);
-
-  useEffect(() => {
-    if (!session?.restaurantId || !session?.role) return;
-
-    let cancelled = false;
-    const activeRole = session.role;
-    const mountedAt = Date.now();
-    const STARTUP_GRACE_MS = 3500;
-
-    const enforceSingleRole = async () => {
-      if (cancelled) return;
-      if (Date.now() - mountedAt < STARTUP_GRACE_MS) return;
-
-      const localToken = getLocalSessionToken(session.restaurantId, activeRole);
-      if (!localToken) {
-        await claimSingleRoleSession(session.restaurantId, activeRole);
-        return;
-      }
-
-      const stillActive = await isRoleSessionActive(session.restaurantId, activeRole);
-      if (!stillActive && !cancelled) {
-        setSessionReplaced(true);
-      }
-    };
-
-    const sessionChannel = supabase
-      .channel(`kitchen-single-session-${session.restaurantId}-${activeRole}`)
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'active_role_sessions',
-          filter: `restaurant_id=eq.${session.restaurantId}`,
-        },
-        (payload) => {
-          const row = payload.new as { role?: string } | null;
-          if (!row || row.role === activeRole) {
-            enforceSingleRole();
-          }
-        }
-      )
-      .subscribe();
-
-    const initialTimer = setTimeout(enforceSingleRole, STARTUP_GRACE_MS);
-    const pollTimer = setInterval(enforceSingleRole, 7000);
-
-    return () => {
-      cancelled = true;
-      clearTimeout(initialTimer);
-      clearInterval(pollTimer);
-      supabase.removeChannel(sessionChannel);
-    };
-  }, [session?.restaurantId, session?.role]);
-
-  const playNotificationSound = useCallback(() => {
-    if (!soundEnabled) return;
+  const playOrderChime = useCallback(() => {
+    if (!soundEnabled || typeof window === "undefined") return;
     try {
       const AudioCtx =
         window.AudioContext ||
-        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        (window as unknown as { webkitAudioContext: typeof AudioContext })
+          .webkitAudioContext;
+      if (!AudioCtx) return;
+
       const ctx = new AudioCtx();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
 
-      const playTone = (freq: number, startTime: number, duration: number) => {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(freq, startTime);
-        gain.gain.setValueAtTime(0.35, startTime);
-        gain.gain.exponentialRampToValueAtTime(0.001, startTime + duration);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(startTime);
-        osc.stop(startTime + duration);
-      };
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(880, ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(587.33, ctx.currentTime + 0.25);
 
-      const now = ctx.currentTime;
-      playTone(880, now, 0.3);
-      playTone(659.25, now + 0.28, 0.45);
+      gain.gain.setValueAtTime(0.18, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.3);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+
+      osc.start();
+      osc.stop(ctx.currentTime + 0.3);
     } catch {
-      // Ignore if browser blocks audio before first click
+      // Ignore audio autoplay restriction
     }
   }, [soundEnabled]);
 
-  const fetchKitchenOrders = useCallback(async () => {
-    if (!restaurantId) return;
-
-    const { data, error } = await supabase
-      .from('orders')
-      .select('id, table_number, status, created_at, order_items(id, item_name, quantity, notes)')
-      .eq('restaurant_id', restaurantId)
-      .in('status', ['pending', 'preparing', 'ready'])
-      .order('created_at', { ascending: true });
-
-    if (!error && data) {
-      const typedData = data as KitchenOrder[];
-
-      if (!isInitialLoadRef.current) {
-        const hasNewPending = typedData.some(
-          (o) => o.status === 'pending' && !knownOrderIdsRef.current.has(o.id)
-        );
-        if (hasNewPending) {
-          playNotificationSound();
-        }
+  const fetchKitchenData = useCallback(
+    async (isManual = false) => {
+      if (!restaurantId) {
+        setLoading(false);
+        return;
       }
 
-      knownOrderIdsRef.current = new Set(typedData.map((o) => o.id));
-      isInitialLoadRef.current = false;
-      setOrders(typedData);
-    }
+      if (isManual) setRefreshing(true);
 
-    setLoading(false);
-  }, [restaurantId, playNotificationSound]);
+      const [{ data: restData }, { data: ordersData }] = await Promise.all([
+        supabase
+          .from("restaurants")
+          .select("id, name, city, outlet_mode, outlet_label")
+          .eq("id", restaurantId)
+          .single(),
+        supabase
+          .from("orders")
+          .select(
+            "id, table_number, status, customer_name, invoice_number, created_at, order_items(id, item_name, quantity, price, notes)"
+          )
+          .eq("restaurant_id", restaurantId)
+          .in("status", ["pending", "preparing", "ready"])
+          .order("created_at", { ascending: true }),
+      ]);
+
+      if (restData) {
+        setRestaurant(restData as RestaurantInfo);
+      }
+
+      const activeList = (ordersData || []) as KitchenOrder[];
+      const currentPendingIds = new Set(
+        activeList.filter((o) => o.status === "pending").map((o) => o.id)
+      );
+
+      if (!isFirstLoadRef.current) {
+        const hasNewPending = Array.from(currentPendingIds).some(
+          (id) => !prevPendingIdsRef.current.has(id)
+        );
+        if (hasNewPending) {
+          playOrderChime();
+        }
+      } else {
+        isFirstLoadRef.current = false;
+      }
+
+      prevPendingIdsRef.current = currentPendingIds;
+      setOrders(activeList);
+      setLoading(false);
+      if (isManual) setRefreshing(false);
+    },
+    [restaurantId, playOrderChime]
+  );
 
   useEffect(() => {
+    fetchKitchenData();
+
     if (!restaurantId) return;
 
-    supabase
-      .from('restaurants')
-      .select('name')
-      .eq('id', restaurantId)
-      .single()
-      .then(({ data }) => {
-        if (data?.name) setRestaurantName(data.name);
-      });
-
-    fetchKitchenOrders();
-
     const channel = supabase
-      .channel(`kitchen-live-${restaurantId}`)
+      .channel(`kds-orders-${restaurantId}`)
       .on(
-        'postgres_changes',
+        "postgres_changes",
         {
-          event: '*',
-          schema: 'public',
-          table: 'orders',
+          event: "*",
+          schema: "public",
+          table: "orders",
           filter: `restaurant_id=eq.${restaurantId}`,
         },
         () => {
-          setTimeout(() => fetchKitchenOrders(), 300);
-        }
-      )
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'order_items',
-        },
-        () => {
-          fetchKitchenOrders();
+          fetchKitchenData(false);
         }
       )
       .subscribe();
 
     const interval = setInterval(() => {
-      fetchKitchenOrders();
-    }, 3500);
+      fetchKitchenData(false);
+    }, 5000);
 
     return () => {
       supabase.removeChannel(channel);
       clearInterval(interval);
     };
-  }, [restaurantId, fetchKitchenOrders]);
+  }, [restaurantId, fetchKitchenData]);
 
-  const handleStatusChange = async (orderId: string, nextStatus: 'preparing' | 'ready') => {
-    setUpdatingId(orderId);
-    const { error } = await supabase
-      .from('orders')
+  const handleStatusChange = async (
+    orderId: string,
+    nextStatus: "preparing" | "ready"
+  ) => {
+    setUpdatingOrderId(orderId);
+    setOrders((prev) =>
+      prev.map((o) => (o.id === orderId ? { ...o, status: nextStatus } : o))
+    );
+
+    await supabase
+      .from("orders")
       .update({ status: nextStatus })
-      .eq('id', orderId);
+      .eq("id", orderId);
 
-    setUpdatingId(null);
-    if (!error) {
-      fetchKitchenOrders();
-    }
+    setUpdatingOrderId(null);
+    fetchKitchenData(false);
   };
 
   const handleOpenStockModal = async () => {
@@ -284,13 +209,13 @@ function KitchenDisplayContent() {
     setLoadingStock(true);
 
     const { data } = await supabase
-      .from('menu_items')
-      .select('id, name, category, is_available')
-      .eq('restaurant_id', restaurantId)
-      .order('category', { ascending: true });
+      .from("menu_items")
+      .select("id, name, category, is_veg, is_available")
+      .eq("restaurant_id", restaurantId)
+      .order("category", { ascending: true });
 
     if (data) {
-      setStockItems(data);
+      setStockItems(data as MenuStockItem[]);
     }
     setLoadingStock(false);
   };
@@ -302,90 +227,74 @@ function KitchenDisplayContent() {
     );
 
     await supabase
-      .from('menu_items')
+      .from("menu_items")
       .update({ is_available: nextVal })
-      .eq('id', item.id);
+      .eq("id", item.id);
   };
 
-  const handleLogout = async () => {
-    if (restaurantId && session?.role) {
-      await releaseRoleSessionIfOwner(restaurantId, session.role);
-      clearLocalSessionToken(restaurantId, session.role);
-    }
-    localStorage.removeItem('restro_session');
-    router.replace('/');
+  const handleLogout = () => {
+    localStorage.removeItem("restro_session");
+    localStorage.removeItem("restro_staff_mode");
+    sessionStorage.removeItem("restro_staff_mode");
+    router.push("/");
   };
 
-  const getMinutesAgo = (isoDate: string) => {
-    const diffMs = Date.now() - new Date(isoDate).getTime();
-    const mins = Math.max(0, Math.floor(diffMs / 60000));
-    return mins === 0 ? 'Just now' : `${mins}m ago`;
-  };
+  const cleanLabel = restaurant?.outlet_label?.trim() || "";
+  const kdsTitle =
+    restaurant?.outlet_mode === "multiple" && cleanLabel
+      ? `${restaurant.name} — ${cleanLabel}`
+      : restaurant?.name || "Kitchen Display";
 
-  if (!session || loading) {
+  if (loading) {
     return (
-      <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center">
-        <p className="text-slate-400 font-semibold">Loading Kitchen Display (KDS)...</p>
+      <div className="min-h-screen bg-[#070b14] text-slate-300 flex items-center justify-center">
+        <p className="text-sm font-semibold">Loading Kitchen Display...</p>
       </div>
     );
   }
 
-  const isOwner = session.role === 'owner';
-
   return (
-    <div className="min-h-screen bg-slate-950 text-white pb-16">
-      <header className="bg-slate-900 border-b border-slate-800 sticky top-0 z-30">
-        <div className="max-w-7xl mx-auto px-4 py-3.5 sm:py-4 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            {isOwner && (
-              <button
-                onClick={() => router.push('/dashboard')}
-                className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 transition"
-                title="Back to Dashboard"
-              >
-                <ArrowLeft className="w-5 h-5" />
-              </button>
-            )}
-
-            <div className="bg-emerald-500/20 text-emerald-400 p-2.5 rounded-xl">
-              <ChefHat className="w-6 h-6" />
+    <div className="min-h-screen bg-[#070b14] text-slate-100 pb-14">
+      <header className="bg-[#0d1322] border-b border-slate-800/90 sticky top-0 z-30">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3">
+          {/* Left: KDS Icon & Title (No Back Arrow) */}
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="bg-emerald-950/80 border border-emerald-700/50 text-emerald-400 p-2.5 rounded-2xl shrink-0">
+              <ChefHat className="w-5 h-5" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-base sm:text-lg font-extrabold tracking-tight">
-                  {restaurantName} — Kitchen (KDS)
-                </h1>
-                {!isOwner && (
-                  <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-300 border border-blue-500/30">
-                    Staff
-                  </span>
-                )}
-              </div>
-              <p className="text-xs text-slate-400">
-                Live Active Orders: <strong className="text-white">{orders.length}</strong>
+            <div className="min-w-0">
+              <h1 className="text-base sm:text-lg font-extrabold text-white truncate">
+                {kdsTitle} — Kitchen (KDS)
+              </h1>
+              <p className="text-xs text-slate-400 font-semibold">
+                Live Active Orders:{" "}
+                <span className="text-white font-extrabold">
+                  {orders.length}
+                </span>
               </p>
             </div>
           </div>
 
+          {/* Right: Sound, Stock, Refresh, Logout (No Dashboard Button) */}
           <div className="flex items-center gap-2 flex-wrap">
             <button
-              onClick={() => {
-                setSoundEnabled(!soundEnabled);
-                if (!soundEnabled) playNotificationSound();
-              }}
-              className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 border transition ${
+              type="button"
+              onClick={() => setSoundEnabled((prev) => !prev)}
+              className={`px-3.5 py-2 rounded-xl text-xs font-extrabold border flex items-center gap-1.5 transition ${
                 soundEnabled
-                  ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-400'
-                  : 'bg-slate-800 border-slate-700 text-slate-400'
+                  ? "bg-emerald-950/70 text-emerald-300 border-emerald-700/60 hover:bg-emerald-900/70"
+                  : "bg-slate-900 text-slate-400 border-slate-700 hover:bg-slate-800"
               }`}
             >
               {soundEnabled ? (
                 <>
-                  <Volume2 className="w-4 h-4" /> <span>Sound ON</span>
+                  <Volume2 className="w-4 h-4 text-emerald-400" />
+                  <span>Sound ON</span>
                 </>
               ) : (
                 <>
-                  <VolumeX className="w-4 h-4" /> <span>Muted</span>
+                  <VolumeX className="w-4 h-4 text-slate-500" />
+                  <span>Sound OFF</span>
                 </>
               )}
             </button>
@@ -393,33 +302,27 @@ function KitchenDisplayContent() {
             <button
               type="button"
               onClick={handleOpenStockModal}
-              className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold flex items-center gap-1.5 transition"
+              className="px-3.5 py-2 rounded-xl text-xs font-extrabold bg-[#12192b] hover:bg-[#19233b] text-slate-200 border border-slate-700/80 flex items-center gap-1.5 transition"
             >
               <PackageCheck className="w-4 h-4 text-emerald-400" />
               <span>Stock Status</span>
             </button>
 
             <button
-              onClick={fetchKitchenOrders}
-              className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 transition"
+              type="button"
+              onClick={() => fetchKitchenData(true)}
+              className="p-2 rounded-xl bg-[#12192b] hover:bg-[#19233b] text-slate-300 border border-slate-700/80 transition"
               title="Refresh Orders"
             >
-              <RefreshCw className="w-4 h-4" />
+              <RefreshCw
+                className={`w-4 h-4 ${refreshing ? "animate-spin" : ""}`}
+              />
             </button>
-
-            {isOwner && (
-              <Link
-                href="/dashboard"
-                className="px-3.5 py-2 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold transition"
-              >
-                Dashboard
-              </Link>
-            )}
 
             <button
               type="button"
               onClick={handleLogout}
-              className="px-3.5 py-2 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 text-red-400 text-xs font-extrabold flex items-center gap-1.5 transition"
+              className="px-3.5 py-2 rounded-xl text-xs font-extrabold bg-red-950/60 hover:bg-red-900/70 text-red-300 border border-red-800/60 flex items-center gap-1.5 transition"
             >
               <LogOut className="w-4 h-4" />
               <span>Logout</span>
@@ -428,108 +331,120 @@ function KitchenDisplayContent() {
         </div>
       </header>
 
-      <main className="max-w-7xl mx-auto px-4 pt-6">
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 pt-10">
         {orders.length === 0 ? (
-          <div className="bg-slate-900/60 border border-slate-800 rounded-3xl p-16 text-center max-w-md mx-auto mt-10">
-            <ChefHat className="w-12 h-12 text-slate-600 mx-auto mb-3" />
-            <h2 className="text-lg font-bold text-slate-200">No Pending Orders Right Now</h2>
-            <p className="text-xs text-slate-400 mt-1">
-              As soon as a table places an order, a chime will sound and the KOT card will appear
-              here.
+          <div className="max-w-md mx-auto mt-10 bg-[#0d1424] border border-slate-800/80 rounded-3xl p-10 text-center space-y-2.5 shadow-xl">
+            <ChefHat className="w-10 h-10 text-slate-500 mx-auto mb-2" />
+            <h2 className="text-lg font-extrabold text-white">
+              No Pending Orders Right Now
+            </h2>
+            <p className="text-xs text-slate-400 leading-relaxed">
+              As soon as a table places an order, a chime will sound and the KOT
+              card will appear here.
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-            {orders.map((order) => {
-              const isPending = order.status === 'pending';
-              const isPreparing = order.status === 'preparing';
-              const isReady = order.status === 'ready';
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {orders.map((ord) => {
+              const isPreparing = ord.status === "preparing";
+              const isReady = ord.status === "ready";
 
               return (
                 <div
-                  key={order.id}
-                  className={`rounded-2xl border-2 p-5 flex flex-col justify-between transition ${
-                    isPending
-                      ? 'bg-slate-900 border-amber-500 shadow-lg shadow-amber-500/10'
+                  key={ord.id}
+                  className={`bg-[#0e1526] rounded-2xl border p-4 flex flex-col justify-between gap-4 shadow-lg ${
+                    isReady
+                      ? "border-emerald-600/70"
                       : isPreparing
-                      ? 'bg-slate-900 border-blue-500'
-                      : 'bg-slate-900/70 border-emerald-500/60'
+                      ? "border-blue-600/70"
+                      : "border-amber-500/60"
                   }`}
                 >
-                  <div>
-                    <div className="flex items-center justify-between pb-3 mb-3 border-b border-slate-800">
-                      <span className="bg-white text-slate-900 font-extrabold text-sm px-3 py-1 rounded-full">
-                        TABLE {order.table_number}
-                      </span>
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-800">
+                      <div>
+                        <span className="text-sm font-extrabold text-white">
+                          Table {ord.table_number}
+                        </span>
+                        {ord.customer_name && (
+                          <p className="text-[11px] text-slate-400 font-semibold">
+                            {ord.customer_name}
+                          </p>
+                        )}
+                      </div>
 
-                      <span className="text-xs text-slate-400 flex items-center gap-1 font-medium">
-                        <Clock className="w-3.5 h-3.5" />
-                        {getMinutesAgo(order.created_at)}
-                      </span>
-                    </div>
-
-                    <div className="mb-3">
                       <span
-                        className={`text-[11px] font-extrabold uppercase px-2.5 py-0.5 rounded-full ${
-                          isPending
-                            ? 'bg-amber-500/20 text-amber-400'
+                        className={`text-[10px] font-extrabold uppercase px-2.5 py-1 rounded-full flex items-center gap-1 ${
+                          isReady
+                            ? "bg-emerald-950 text-emerald-300 border border-emerald-700/60"
                             : isPreparing
-                            ? 'bg-blue-500/20 text-blue-400'
-                            : 'bg-emerald-500/20 text-emerald-400'
+                            ? "bg-blue-950 text-blue-300 border border-blue-700/60"
+                            : "bg-amber-950 text-amber-300 border border-amber-700/60"
                         }`}
                       >
-                        {order.status}
+                        {isReady ? (
+                          <>
+                            <CheckCircle2 className="w-3 h-3" /> Ready
+                          </>
+                        ) : isPreparing ? (
+                          <>
+                            <Utensils className="w-3 h-3" /> Cooking
+                          </>
+                        ) : (
+                          <>
+                            <Clock className="w-3 h-3" /> Pending
+                          </>
+                        )}
                       </span>
                     </div>
 
-                    <ul className="space-y-2.5 mb-5">
-                      {order.order_items?.map((item) => (
-                        <li
+                    <div className="space-y-2">
+                      {(ord.order_items || []).map((item) => (
+                        <div
                           key={item.id}
-                          className="bg-slate-800/80 p-3 rounded-xl border border-slate-700/60"
+                          className="bg-[#131c33] border border-slate-800/80 rounded-xl px-3 py-2 text-xs"
                         >
-                          <div className="flex items-start gap-2">
-                            <span className="text-orange-400 font-extrabold text-base">
-                              {item.quantity}×
-                            </span>
-                            <span className="font-bold text-white text-base leading-snug">
-                              {item.item_name}
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-extrabold text-white">
+                              {item.quantity}× {item.item_name}
                             </span>
                           </div>
                           {item.notes && (
-                            <p className="mt-1.5 text-xs bg-amber-500/15 text-amber-300 px-2.5 py-1 rounded-lg font-medium">
+                            <p className="text-[11px] text-amber-300 font-semibold mt-1">
                               Note: {item.notes}
                             </p>
                           )}
-                        </li>
+                        </div>
                       ))}
-                    </ul>
+                    </div>
                   </div>
 
                   <div className="pt-2">
-                    {isPending && (
+                    {ord.status === "pending" && (
                       <button
-                        onClick={() => handleStatusChange(order.id, 'preparing')}
-                        disabled={updatingId === order.id}
-                        className="w-full bg-blue-600 hover:bg-blue-700 text-white font-extrabold py-3 rounded-xl text-sm flex items-center justify-center gap-2 transition disabled:opacity-50"
+                        type="button"
+                        disabled={updatingOrderId === ord.id}
+                        onClick={() => handleStatusChange(ord.id, "preparing")}
+                        className="w-full bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-extrabold py-2.5 rounded-xl text-xs transition"
                       >
-                        <Flame className="w-4 h-4" /> Start Cooking
+                        Start Cooking
                       </button>
                     )}
 
-                    {isPreparing && (
+                    {ord.status === "preparing" && (
                       <button
-                        onClick={() => handleStatusChange(order.id, 'ready')}
-                        disabled={updatingId === order.id}
-                        className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold py-3 rounded-xl text-sm flex items-center justify-center gap-2 transition disabled:opacity-50"
+                        type="button"
+                        disabled={updatingOrderId === ord.id}
+                        onClick={() => handleStatusChange(ord.id, "ready")}
+                        className="w-full bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-extrabold py-2.5 rounded-xl text-xs transition"
                       >
-                        <CheckCircle2 className="w-4 h-4" /> Mark Order Ready
+                        Mark Order Ready ✓
                       </button>
                     )}
 
-                    {isReady && (
-                      <div className="w-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 font-bold py-2.5 rounded-xl text-xs text-center">
-                        Ready to Serve (Waiting for Bill)
+                    {ord.status === "ready" && (
+                      <div className="w-full bg-emerald-950/60 border border-emerald-700/50 text-emerald-300 font-extrabold py-2.5 rounded-xl text-xs text-center">
+                        Ready for Pickup
                       </div>
                     )}
                   </div>
@@ -541,16 +456,19 @@ function KitchenDisplayContent() {
       </main>
 
       {showStockModal && (
-        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 z-50">
-          <div className="bg-slate-900 border border-slate-700 text-white rounded-3xl max-w-md w-full p-5 sm:p-6 shadow-2xl max-h-[85vh] flex flex-col overflow-hidden">
+        <div className="fixed inset-0 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+          <div className="bg-[#0d1424] border border-slate-800 rounded-3xl max-w-md w-full p-5 sm:p-6 shadow-2xl max-h-[85vh] flex flex-col overflow-hidden">
             <div className="flex items-center justify-between pb-3 border-b border-slate-800 shrink-0">
               <div>
-                <h3 className="text-lg font-extrabold text-white">Quick Dish Stock Toggle</h3>
+                <h3 className="text-base font-extrabold text-white">
+                  Quick Dish Stock Toggle
+                </h3>
                 <p className="text-xs text-slate-400">
                   Mark dishes as Sold Out when they run out
                 </p>
               </div>
               <button
+                type="button"
                 onClick={() => setShowStockModal(false)}
                 className="p-2 rounded-full hover:bg-slate-800 text-slate-400"
               >
@@ -558,9 +476,11 @@ function KitchenDisplayContent() {
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto overscroll-contain py-3 divide-y divide-slate-800">
+            <div className="flex-1 overflow-y-auto py-3 divide-y divide-slate-800/80">
               {loadingStock ? (
-                <p className="text-xs text-slate-400 text-center py-8">Loading menu items...</p>
+                <p className="text-xs text-slate-400 text-center py-8">
+                  Loading menu items...
+                </p>
               ) : stockItems.length === 0 ? (
                 <p className="text-xs text-slate-400 text-center py-8">
                   No menu items added yet.
@@ -572,8 +492,12 @@ function KitchenDisplayContent() {
                     className="py-3 flex items-center justify-between gap-3"
                   >
                     <div>
-                      <p className="text-sm font-bold text-white">{item.name}</p>
-                      <p className="text-[11px] text-slate-400">{item.category}</p>
+                      <p className="text-sm font-bold text-white">
+                        {item.name}
+                      </p>
+                      <p className="text-[11px] text-slate-400">
+                        {item.category}
+                      </p>
                     </div>
 
                     <button
@@ -581,11 +505,11 @@ function KitchenDisplayContent() {
                       onClick={() => handleToggleStock(item)}
                       className={`px-3 py-1.5 rounded-xl text-xs font-extrabold transition ${
                         item.is_available
-                          ? 'bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/30'
-                          : 'bg-red-500/20 text-red-400 hover:bg-red-500/30'
+                          ? "bg-emerald-950 text-emerald-300 border border-emerald-700/60"
+                          : "bg-red-950 text-red-300 border border-red-700/60"
                       }`}
                     >
-                      {item.is_available ? 'In Stock ✓' : 'Sold Out ✕'}
+                      {item.is_available ? "In Stock ✓" : "Sold Out ✕"}
                     </button>
                   </div>
                 ))
@@ -594,39 +518,6 @@ function KitchenDisplayContent() {
           </div>
         </div>
       )}
-
-      <SessionReplacedDialog
-        open={sessionReplaced}
-        role={session.role}
-        onStayLoggedIn={async () => {
-          if (!session?.restaurantId || !session?.role) return;
-          await stayLoggedInHere(session.restaurantId, session.role);
-          setSessionReplaced(false);
-          fetchKitchenOrders();
-        }}
-        onComplete={async () => {
-          if (session?.restaurantId && session?.role) {
-            await releaseRoleSessionIfOwner(session.restaurantId, session.role);
-            clearLocalSessionToken(session.restaurantId, session.role);
-          }
-          localStorage.removeItem('restro_session');
-          window.location.replace('/');
-        }}
-      />
     </div>
-  );
-}
-
-export default function KitchenDisplayPage() {
-  return (
-    <Suspense
-      fallback={
-        <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center">
-          <p className="text-slate-400 font-semibold">Loading Kitchen Display...</p>
-        </div>
-      }
-    >
-      <KitchenDisplayContent />
-    </Suspense>
   );
 }
