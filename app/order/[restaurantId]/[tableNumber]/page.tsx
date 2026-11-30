@@ -12,9 +12,7 @@ import {
   Minus,
   X,
   CheckCircle2,
-  Clock,
   ChefHat,
-  Sparkles,
   MessageSquarePlus,
   BookOpen,
   Flame,
@@ -23,7 +21,6 @@ import {
   User,
   Phone,
   Printer,
-  Receipt,
   AlertCircle,
 } from 'lucide-react';
 
@@ -177,9 +174,6 @@ function CustomerOrderContent() {
   // Printable Digital Receipt Modal
   const [receiptOrder, setReceiptOrder] = useState<ActiveOrder | null>(null);
 
-  // Live Active Orders on this Table
-  const [tableOrders, setTableOrders] = useState<ActiveOrder[]>([]);
-
   useEffect(() => {
     const isStaffUrl =
       searchParams?.get('staff') === '1' ||
@@ -246,7 +240,9 @@ function CustomerOrderContent() {
     } else {
       const { data: basicRest } = await supabase
         .from('restaurants')
-        .select('id, name, city, outlet_mode, outlet_label, upi_id, bank_account_name, razorpay_key_id')
+        .select(
+          'id, name, city, outlet_mode, outlet_label, upi_id, bank_account_name, razorpay_key_id'
+        )
         .eq('id', restaurantId)
         .single();
       if (basicRest) {
@@ -266,7 +262,10 @@ function CustomerOrderContent() {
         };
         setGstConfig(dbGst);
         try {
-          localStorage.setItem(getGstStorageKey(restaurantId), JSON.stringify(dbGst));
+          localStorage.setItem(
+            getGstStorageKey(restaurantId),
+            JSON.stringify(dbGst)
+          );
         } catch {
           // Ignore storage error
         }
@@ -290,71 +289,10 @@ function CustomerOrderContent() {
     setLoading(false);
   }, [restaurantId]);
 
-  const fetchTableOrders = useCallback(async () => {
-    if (!restaurantId || !tableNumber) return;
-
-    const { data: fullOrders, error: ordErr } = await supabase
-      .from('orders')
-      .select(
-        'id, status, total_amount, payment_status, payment_method, customer_name, customer_phone, invoice_number, razorpay_payment_id, created_at, order_items(id, item_name, quantity, price)'
-      )
-      .eq('restaurant_id', restaurantId)
-      .eq('table_number', tableNumber)
-      .neq('status', 'completed')
-      .order('created_at', { ascending: false });
-
-    if (!ordErr && fullOrders) {
-      setTableOrders(fullOrders as ActiveOrder[]);
-      return;
-    }
-
-    const { data: basicOrders } = await supabase
-      .from('orders')
-      .select(
-        'id, status, total_amount, created_at, order_items(id, item_name, quantity, price)'
-      )
-      .eq('restaurant_id', restaurantId)
-      .eq('table_number', tableNumber)
-      .neq('status', 'completed')
-      .order('created_at', { ascending: false });
-
-    if (basicOrders) {
-      setTableOrders(basicOrders as ActiveOrder[]);
-    }
-  }, [restaurantId, tableNumber]);
-
   useEffect(() => {
     setLoading(true);
     fetchPageData();
-    fetchTableOrders();
-
-    if (!restaurantId) return;
-
-    const channel = supabase
-      .channel(`table-orders-${restaurantId}-${tableNumber}`)
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'orders',
-          filter: `restaurant_id=eq.${restaurantId}`,
-        },
-        () => {
-          fetchTableOrders();
-        }
-      )
-      .subscribe();
-
-    const interval = setInterval(() => {
-      fetchTableOrders();
-    }, 4000);
-
-    return () => {
-      supabase.removeChannel(channel);
-      clearInterval(interval);
-    };
-  }, [fetchPageData, fetchTableOrders, restaurantId, tableNumber]);
+  }, [fetchPageData]);
 
   const addToCart = (item: MenuItem) => {
     if (!item.is_available) return;
@@ -445,7 +383,10 @@ function CustomerOrderContent() {
       (sum, entry) => sum + Number(entry.menuItem.price) * entry.quantity,
       0
     );
-    const totalAmount = computeBillTaxBreakdown(subtotalAmount, gstConfig).grandTotal;
+    const totalAmount = computeBillTaxBreakdown(
+      subtotalAmount,
+      gstConfig
+    ).grandTotal;
 
     const invoiceNo = generateInvoiceNumber();
     const cleanName = customerName.trim() || 'Walk-in Guest';
@@ -536,10 +477,6 @@ function CustomerOrderContent() {
         })),
       };
 
-      setTableOrders((prev) => [
-        instantOrder,
-        ...prev.filter((o) => o.id !== createdOrder.id),
-      ]);
       setCart({});
       setShowCartModal(false);
       setOrderSuccessToast(true);
@@ -566,7 +503,10 @@ function CustomerOrderContent() {
         (sum, entry) => sum + Number(entry.menuItem.price) * entry.quantity,
         0
       );
-      const totalAmount = computeBillTaxBreakdown(subtotalAmount, gstConfig).grandTotal;
+      const totalAmount = computeBillTaxBreakdown(
+        subtotalAmount,
+        gstConfig
+      ).grandTotal;
 
       setPlacingOrder(true);
 
@@ -872,7 +812,9 @@ function CustomerOrderContent() {
                 {hasRazorpayOnlinePayment
                   ? 'Select your favorite dishes, pay online, and download your digital invoice.'
                   : 'Select your favorite dishes and place your order; payment will be settled at the counter or reception.'}
-                {gstConfig.gstEnabled ? ` • GST ${gstConfig.gstRate}% applicable` : ''}
+                {gstConfig.gstEnabled
+                  ? ` • GST ${gstConfig.gstRate}% applicable`
+                  : ''}
               </p>
             </div>
             <div className="hidden sm:flex w-14 h-14 rounded-2xl bg-orange-500/20 text-orange-400 items-center justify-center shrink-0">
@@ -888,7 +830,7 @@ function CustomerOrderContent() {
                   <p className="font-bold text-sm">Order Sent to Kitchen!</p>
                   <p className="text-xs text-emerald-100">
                     {hasRazorpayOnlinePayment
-                      ? 'Your order has been received by the kitchen. Download your digital bill anytime from the tracker below.'
+                      ? 'Your order has been received by the kitchen.'
                       : 'Your order has been placed! Please settle payment at the counter or reception.'}
                   </p>
                 </div>
@@ -1019,142 +961,9 @@ function CustomerOrderContent() {
           )}
         </div>
 
-        <aside className="lg:col-span-4 space-y-5 lg:sticky lg:top-32">
-          {tableOrders.length > 0 && (
-            <section className="bg-white border-2 border-orange-200 rounded-2xl p-4 shadow-sm space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-extrabold uppercase tracking-wider text-orange-600 flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5" /> Live Order Tracker
-                </span>
-                <span className="text-xs font-bold text-slate-500">
-                  {tableOrders.length} Active
-                </span>
-              </div>
-
-              <div className="space-y-3">
-                {tableOrders.map((ord) => {
-                  const step =
-                    ord.status === 'ready' || ord.status === 'served'
-                      ? 3
-                      : ord.status === 'preparing'
-                      ? 2
-                      : 1;
-                  const isPaid = ord.payment_status === 'paid';
-
-                  return (
-                    <div
-                      key={ord.id}
-                      className="bg-slate-50 border border-slate-200/80 p-3.5 rounded-xl space-y-2.5"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="text-xs text-slate-700 font-medium">
-                          {ord.customer_name && (
-                            <p className="text-[11px] font-extrabold text-slate-800 mb-0.5">
-                              {ord.customer_name} •{' '}
-                              {ord.invoice_number ||
-                                getShortBillNumber(ord.id)}
-                            </p>
-                          )}
-                          <p>
-                            {ord.order_items
-                              ?.map((i) => `${i.quantity}× ${i.item_name}`)
-                              .join(', ')}
-                          </p>
-                          <div className="flex items-center gap-2 mt-1">
-                            <p className="font-extrabold text-slate-900 text-sm">
-                              ₹{ord.total_amount}
-                            </p>
-                            {isPaid ? (
-                              <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded bg-emerald-100 text-emerald-700">
-                                Paid Online ✓
-                              </span>
-                            ) : (
-                              <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded bg-amber-100 text-amber-800">
-                                Pay at Counter
-                              </span>
-                            )}
-                          </div>
-                        </div>
-
-                        <span
-                          className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold uppercase flex items-center gap-1 shrink-0 ${
-                            ord.status === 'ready' || ord.status === 'served'
-                              ? 'bg-emerald-100 text-emerald-700'
-                              : ord.status === 'preparing'
-                              ? 'bg-blue-100 text-blue-700'
-                              : 'bg-amber-100 text-amber-800'
-                          }`}
-                        >
-                          {ord.status === 'ready' || ord.status === 'served' ? (
-                            <>
-                              <CheckCircle2 className="w-3 h-3" /> Ready
-                            </>
-                          ) : ord.status === 'preparing' ? (
-                            <>
-                              <ChefHat className="w-3 h-3" /> Cooking
-                            </>
-                          ) : (
-                            <>
-                              <Clock className="w-3 h-3" /> Sent
-                            </>
-                          )}
-                        </span>
-                      </div>
-
-                      <div className="grid grid-cols-3 gap-1.5 pt-1">
-                        <div className="space-y-1">
-                          <div className="h-1.5 rounded-full bg-emerald-500"></div>
-                          <p className="text-[10px] font-bold text-slate-600">
-                            1. Sent
-                          </p>
-                        </div>
-                        <div className="space-y-1">
-                          <div
-                            className={`h-1.5 rounded-full ${
-                              step >= 2 ? 'bg-blue-500' : 'bg-slate-200'
-                            }`}
-                          ></div>
-                          <p
-                            className={`text-[10px] font-bold ${
-                              step >= 2 ? 'text-blue-600' : 'text-slate-400'
-                            }`}
-                          >
-                            2. Cooking
-                          </p>
-                        </div>
-                        <div className="space-y-1">
-                          <div
-                            className={`h-1.5 rounded-full ${
-                              step >= 3 ? 'bg-emerald-500' : 'bg-slate-200'
-                            }`}
-                          ></div>
-                          <p
-                            className={`text-[10px] font-bold ${
-                              step >= 3 ? 'text-emerald-600' : 'text-slate-400'
-                            }`}
-                          >
-                            3. Ready
-                          </p>
-                        </div>
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => setReceiptOrder(ord)}
-                        className="w-full mt-1 bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 font-extrabold text-[11px] py-2 rounded-lg flex items-center justify-center gap-1.5 transition"
-                      >
-                        <Receipt className="w-3.5 h-3.5 text-orange-600" />
-                        <span>View / Download Bill Receipt</span>
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-          )}
-
-          <section className="hidden lg:block bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+        <aside className="lg:col-span-4 lg:sticky lg:top-32 lg:flex lg:flex-col lg:max-h-[calc(100vh-8.5rem)]">
+          <section className="hidden lg:flex lg:flex-col lg:flex-1 lg:min-h-0 bg-white border border-slate-200 rounded-2xl p-5 shadow-sm overflow-hidden">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100 shrink-0">
               <h3 className="font-extrabold text-slate-900 text-base flex items-center gap-2">
                 <ShoppingBag className="w-4 h-4 text-orange-600" /> Table{' '}
                 {tableNumber} Cart
@@ -1175,103 +984,105 @@ function CustomerOrderContent() {
                 </p>
               </div>
             ) : (
-              <div className="space-y-3 pt-3">
-                <div className="max-h-56 overflow-y-auto space-y-2.5 pr-1">
-                  {cartEntries.map(({ menuItem, quantity, notes }) => (
-                    <div
-                      key={menuItem.id}
-                      className="bg-slate-50 p-3 rounded-xl space-y-2"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div>
-                          <p className="font-bold text-slate-900 text-xs">
-                            {menuItem.name}
-                          </p>
-                          <p className="text-[11px] font-semibold text-slate-500">
-                            ₹{menuItem.price} × {quantity} = ₹
-                            {menuItem.price * quantity}
-                          </p>
+              <div className="flex-1 min-h-0 flex flex-col pt-3">
+                <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-3 pr-1 pb-2">
+                  <div className="space-y-2.5">
+                    {cartEntries.map(({ menuItem, quantity, notes }) => (
+                      <div
+                        key={menuItem.id}
+                        className="bg-slate-50 p-3 rounded-xl space-y-2"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <p className="font-bold text-slate-900 text-xs">
+                              {menuItem.name}
+                            </p>
+                            <p className="text-[11px] font-semibold text-slate-500">
+                              ₹{menuItem.price} × {quantity} = ₹
+                              {menuItem.price * quantity}
+                            </p>
+                          </div>
+
+                          <div className="flex items-center bg-white border border-slate-300 rounded-lg overflow-hidden">
+                            <button
+                              onClick={() => removeFromCart(menuItem.id)}
+                              className="p-1 text-slate-700 hover:bg-slate-100"
+                            >
+                              <Minus className="w-3 h-3" />
+                            </button>
+                            <span className="px-2 font-bold text-xs">
+                              {quantity}
+                            </span>
+                            <button
+                              onClick={() => addToCart(menuItem)}
+                              className="p-1 text-slate-700 hover:bg-slate-100"
+                            >
+                              <Plus className="w-3 h-3" />
+                            </button>
+                          </div>
                         </div>
 
-                        <div className="flex items-center bg-white border border-slate-300 rounded-lg overflow-hidden">
-                          <button
-                            onClick={() => removeFromCart(menuItem.id)}
-                            className="p-1 text-slate-700 hover:bg-slate-100"
-                          >
-                            <Minus className="w-3 h-3" />
-                          </button>
-                          <span className="px-2 font-bold text-xs">
-                            {quantity}
-                          </span>
-                          <button
-                            onClick={() => addToCart(menuItem)}
-                            className="p-1 text-slate-700 hover:bg-slate-100"
-                          >
-                            <Plus className="w-3 h-3" />
-                          </button>
-                        </div>
+                        <input
+                          type="text"
+                          value={notes}
+                          onChange={(e) =>
+                            updateItemNote(menuItem.id, e.target.value)
+                          }
+                          placeholder="Chef note (e.g. Less spicy)..."
+                          className="w-full px-2.5 py-1 border border-slate-200 rounded-lg text-[11px] outline-none focus:border-orange-500 bg-white"
+                        />
                       </div>
+                    ))}
+                  </div>
 
+                  <div className="bg-orange-50/70 border border-orange-200 p-3 rounded-xl space-y-2">
+                    <p className="text-[11px] font-extrabold text-slate-800">
+                      Your Details (For Bill &amp; Invoice) *
+                    </p>
+                    <div className="relative">
+                      <User className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
                       <input
                         type="text"
-                        value={notes}
-                        onChange={(e) =>
-                          updateItemNote(menuItem.id, e.target.value)
-                        }
-                        placeholder="Chef note (e.g. Less spicy)..."
-                        className="w-full px-2.5 py-1 border border-slate-200 rounded-lg text-[11px] outline-none focus:border-orange-500 bg-white"
+                        value={customerName}
+                        onChange={(e) => {
+                          setCustomerName(e.target.value);
+                          if (formError) setFormError(null);
+                        }}
+                        placeholder="Your Full Name *"
+                        className="w-full pl-8 pr-3 py-1.5 bg-white border border-slate-300 focus:border-orange-500 rounded-lg text-xs font-semibold outline-none"
                       />
                     </div>
-                  ))}
-                </div>
+                    <div className="relative">
+                      <Phone className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="tel"
+                        maxLength={10}
+                        value={customerPhone}
+                        onChange={(e) => {
+                          setCustomerPhone(e.target.value.replace(/\D/g, ''));
+                          if (formError) setFormError(null);
+                        }}
+                        placeholder="10-Digit Mobile Number *"
+                        className="w-full pl-8 pr-3 py-1.5 bg-white border border-slate-300 focus:border-orange-500 rounded-lg text-xs font-semibold outline-none"
+                      />
+                    </div>
+                    {formError && (
+                      <p className="text-[11px] font-bold text-red-600 flex items-center gap-1">
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />{' '}
+                        {formError}
+                      </p>
+                    )}
+                  </div>
 
-                <div className="bg-orange-50/70 border border-orange-200 p-3 rounded-xl space-y-2">
-                  <p className="text-[11px] font-extrabold text-slate-800">
-                    Your Details (For Bill &amp; Invoice) *
-                  </p>
-                  <div className="relative">
-                    <User className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      value={customerName}
-                      onChange={(e) => {
-                        setCustomerName(e.target.value);
-                        if (formError) setFormError(null);
-                      }}
-                      placeholder="Your Full Name *"
-                      className="w-full pl-8 pr-3 py-1.5 bg-white border border-slate-300 focus:border-orange-500 rounded-lg text-xs font-semibold outline-none"
-                    />
-                  </div>
-                  <div className="relative">
-                    <Phone className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="tel"
-                      maxLength={10}
-                      value={customerPhone}
-                      onChange={(e) => {
-                        setCustomerPhone(e.target.value.replace(/\D/g, ''));
-                        if (formError) setFormError(null);
-                      }}
-                      placeholder="10-Digit Mobile Number *"
-                      className="w-full pl-8 pr-3 py-1.5 bg-white border border-slate-300 focus:border-orange-500 rounded-lg text-xs font-semibold outline-none"
-                    />
-                  </div>
-                  {formError && (
-                    <p className="text-[11px] font-bold text-red-600 flex items-center gap-1">
-                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />{' '}
-                      {formError}
+                  {!hasRazorpayOnlinePayment && (
+                    <p className="text-[11px] text-slate-600 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
+                      Order will be placed directly and payment will be made at
+                      the <strong>counter / reception</strong>.
                     </p>
                   )}
                 </div>
 
-                {!hasRazorpayOnlinePayment && (
-                  <p className="text-[11px] text-slate-600 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
-                    Order will be placed directly and payment will be made at
-                    the <strong>counter / reception</strong>.
-                  </p>
-                )}
-
-                <div className="pt-2 border-t border-slate-200 space-y-2">
+                <div className="pt-2.5 border-t border-slate-200 bg-white space-y-2 shrink-0">
                   {gstConfig.gstEnabled && (
                     <>
                       <div className="flex items-center justify-between text-xs text-slate-600">
@@ -1280,11 +1091,15 @@ function CustomerOrderContent() {
                       </div>
                       <div className="flex items-center justify-between text-xs text-slate-600">
                         <span>CGST ({gstConfig.cgstRate}%)</span>
-                        <span className="font-bold">₹{cartTaxBreakdown.cgstAmount}</span>
+                        <span className="font-bold">
+                          ₹{cartTaxBreakdown.cgstAmount}
+                        </span>
                       </div>
                       <div className="flex items-center justify-between text-xs text-slate-600">
                         <span>SGST ({gstConfig.sgstRate}%)</span>
-                        <span className="font-bold">₹{cartTaxBreakdown.sgstAmount}</span>
+                        <span className="font-bold">
+                          ₹{cartTaxBreakdown.sgstAmount}
+                        </span>
                       </div>
                     </>
                   )}
@@ -1305,9 +1120,9 @@ function CustomerOrderContent() {
                       hasRazorpayOnlinePayment
                         ? 'bg-emerald-600 hover:bg-emerald-700'
                         : 'bg-orange-600 hover:bg-orange-700'
-                    } text-white font-extrabold py-3 rounded-xl text-sm shadow-md transition disabled:opacity-50 flex items-center justify-center gap-1.5`}
+                    } text-white font-extrabold py-2.5 rounded-xl text-xs sm:text-sm shadow-md transition disabled:opacity-50 flex items-center justify-center gap-1.5`}
                   >
-                    <ShieldCheck className="w-4 h-4" />
+                    <ShieldCheck className="w-4 h-4 shrink-0" />
                     <span>
                       {placingOrder
                         ? 'Placing Order...'
@@ -1472,7 +1287,9 @@ function CustomerOrderContent() {
                     <input
                       type="text"
                       value={notes}
-                      onChange={(e) => updateItemNote(menuItem.id, e.target.value)}
+                      onChange={(e) =>
+                        updateItemNote(menuItem.id, e.target.value)
+                      }
                       placeholder="Add note for chef (e.g., Less spicy, No onion)..."
                       className="w-full pl-8 pr-3 py-1.5 border border-slate-200 rounded-lg text-xs outline-none focus:border-orange-500 bg-white"
                     />
@@ -1497,11 +1314,15 @@ function CustomerOrderContent() {
                   </div>
                   <div className="flex items-center justify-between text-xs text-slate-600">
                     <span>CGST ({gstConfig.cgstRate}%)</span>
-                    <span className="font-bold">₹{cartTaxBreakdown.cgstAmount}</span>
+                    <span className="font-bold">
+                      ₹{cartTaxBreakdown.cgstAmount}
+                    </span>
                   </div>
                   <div className="flex items-center justify-between text-xs text-slate-600">
                     <span>SGST ({gstConfig.sgstRate}%)</span>
-                    <span className="font-bold">₹{cartTaxBreakdown.sgstAmount}</span>
+                    <span className="font-bold">
+                      ₹{cartTaxBreakdown.sgstAmount}
+                    </span>
                   </div>
                 </>
               )}
@@ -1678,11 +1499,15 @@ function CustomerOrderContent() {
                   </div>
                   <div className="flex justify-between">
                     <span>CGST ({gstConfig.cgstRate}%)</span>
-                    <span className="font-bold">₹{receiptTaxBreakdown.cgstAmount}</span>
+                    <span className="font-bold">
+                      ₹{receiptTaxBreakdown.cgstAmount}
+                    </span>
                   </div>
                   <div className="flex justify-between">
                     <span>SGST ({gstConfig.sgstRate}%)</span>
-                    <span className="font-bold">₹{receiptTaxBreakdown.sgstAmount}</span>
+                    <span className="font-bold">
+                      ₹{receiptTaxBreakdown.sgstAmount}
+                    </span>
                   </div>
                 </div>
               )}
