@@ -302,10 +302,8 @@ export default function MenuManagerPage() {
 
   return (
     <div
-      className={`min-h-screen w-full pb-16 text-sm lg:text-[15px] transition-colors ${
-        isDark
-          ? "bg-[#0d1322] text-slate-100"
-          : "bg-slate-50 text-slate-900"
+      className={`min-h-screen w-full pb-5 text-sm lg:text-[15px] transition-colors ${
+        isDark ? "bg-[#0d1322] text-slate-100" : "bg-slate-50 text-slate-900"
       }`}
     >
       <style jsx>{`
@@ -569,12 +567,22 @@ export default function MenuManagerPage() {
                     <select
                       value={category}
                       onChange={(e) => setCategory(e.target.value)}
-                      className={`rs-menu-select w-full min-w-0 px-3 py-2.5 border rounded-xl text-sm outline-none focus:border-orange-500 ${
-                        isDark ? "border-slate-700" : "border-slate-300"
+                      className={`rs-menu-select w-full min-w-0 px-3 py-2.5 border rounded-xl text-sm font-semibold outline-none focus:border-orange-500 ${
+                        isDark
+                          ? "border-slate-700 text-white [-webkit-text-fill-color:#ffffff]"
+                          : "border-slate-300 text-slate-900 [-webkit-text-fill-color:#0f172a]"
                       }`}
                     >
                       {availableCategories.map((cat) => (
-                        <option key={cat} value={cat}>
+                        <option
+                          key={cat}
+                          value={cat}
+                          className={
+                            isDark
+                              ? "bg-[#11192c] text-white [-webkit-text-fill-color:#ffffff]"
+                              : "bg-white text-slate-900 [-webkit-text-fill-color:#0f172a]"
+                          }
+                        >
                           {cat}
                         </option>
                       ))}
@@ -990,8 +998,8 @@ export default function MenuManagerPage() {
             </div>
             <h3 className="text-lg font-extrabold">Delete Dish?</h3>
             <p className="text-xs sm:text-sm text-slate-400 mt-1 mb-5">
-              Are you sure you want to remove <strong>{deletingItem.name}</strong>{" "}
-              from the menu?
+              Are you sure you want to remove{" "}
+              <strong>{deletingItem.name}</strong> from the menu?
             </p>
 
             <div className="flex gap-2.5">

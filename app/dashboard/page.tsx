@@ -564,6 +564,7 @@ export default function DashboardPage() {
       const savedTheme = localStorage.getItem(THEME_STORAGE_KEY);
       if (savedTheme === "light" || savedTheme === "dark") {
         setUiTheme(savedTheme);
+        document.documentElement.setAttribute("data-theme", savedTheme);
       }
     } catch {
       // Ignore storage read error
@@ -576,6 +577,7 @@ export default function DashboardPage() {
         nextTheme ?? (prev === "dark" ? "light" : "dark");
       try {
         localStorage.setItem(THEME_STORAGE_KEY, target);
+        document.documentElement.setAttribute("data-theme", target);
       } catch {
         // Ignore storage write error
       }
@@ -715,7 +717,6 @@ export default function DashboardPage() {
     sessionReplaced,
   ]);
 
-  // PERSISTENT SINGLE OWNER SESSION GUARD (stays logged in across restarts until another login replaces it)
   useEffect(() => {
     if (!session?.restaurantId || session.role !== "owner") return;
 
@@ -2742,7 +2743,7 @@ export default function DashboardPage() {
 
   return (
     <div
-      className={`min-h-screen w-full flex flex-col pb-16 text-sm lg:text-[15px] overflow-x-clip transition-colors ${
+      className={`min-h-screen w-full flex flex-col text-sm lg:text-[15px] overflow-x-clip transition-colors ${
         isDark ? "bg-[#0d1322] text-slate-100" : "bg-slate-50 text-slate-900"
       }`}
     >
@@ -2904,17 +2905,18 @@ export default function DashboardPage() {
         </div>
       </header>
 
-      {/* Full-Width Workspace Shell: Sticky Left Sidebar + Expanding Main Dashboard Content */}
+      {/* Full-Width Workspace Shell: Full-Stretch Left Sidebar + Expanding Main Dashboard Content */}
       <div className="flex-1 w-full flex items-stretch relative">
-        {/* Mobile Sidebar Drawer */}
+        {/* 1. Mobile Slide-Over Drawer Sidebar */}
         {mobileNavOpen && (
-          <div
-            onClick={() => setMobileNavOpen(false)}
-            className="fixed inset-0 bg-black/60 backdrop-blur-xs z-40 lg:hidden"
-          >
+          <div className="fixed inset-0 z-50 lg:hidden flex">
+            <div
+              onClick={() => setMobileNavOpen(false)}
+              className="fixed inset-0 bg-black/60 backdrop-blur-xs"
+            />
             <aside
               onClick={(e) => e.stopPropagation()}
-              className={`w-64 h-full p-4 flex flex-col justify-between border-r overflow-y-auto ${
+              className={`relative w-64 max-w-[82vw] h-full p-4 flex flex-col justify-between border-r overflow-y-auto z-10 transition-colors ${
                 isDark
                   ? "bg-[#121a2e] border-slate-800 text-slate-200"
                   : "bg-white border-slate-200 text-slate-800"
@@ -2925,18 +2927,20 @@ export default function DashboardPage() {
           </div>
         )}
 
-        {/* Sticky Desktop Left Sidebar */}
+        {/* 2. Desktop Left Sidebar (Stretched Full Column Height + Sticky Inner Content = Zero Bottom Gap) */}
         <aside
-          className={`hidden lg:flex w-64 xl:w-72 shrink-0 flex-col justify-between border-r p-4 xl:p-5 sticky top-16 lg:top-[68px] min-h-[calc(100vh-68px)] max-h-[calc(100vh-68px)] overflow-y-auto z-20 ${
+          className={`hidden lg:flex w-64 xl:w-72 shrink-0 flex-col justify-between border-r p-4 xl:p-5 lg:self-stretch z-20 transition-colors ${
             isDark
               ? "bg-[#121a2e] border-slate-800/90"
               : "bg-white border-slate-200/90"
           }`}
         >
-          {renderSidebarNavContent()}
+          <div className="sticky top-[84px] flex flex-col justify-between min-h-[calc(100vh-104px)] space-y-6">
+            {renderSidebarNavContent()}
+          </div>
         </aside>
 
-        <main className="flex-1 min-w-0 px-3 sm:px-6 lg:px-8 pt-6 space-y-6">
+        <main className="flex-1 min-w-0 px-3 sm:px-6 lg:px-8 pt-6 space-y-6 mb-5">
           {upgradeSuccessBanner && (
             <div className="bg-emerald-600 text-white p-4 rounded-2xl shadow-md flex items-center gap-2.5 text-xs sm:text-sm font-extrabold">
               <CheckCircle2 className="w-5 h-5 shrink-0" />
@@ -3246,9 +3250,7 @@ export default function DashboardPage() {
                 >
                   <div className="flex items-center justify-between text-xs lg:text-sm font-bold text-slate-400">
                     <span>
-                      {selectedOutletMeta
-                        ? "Outlet UPI / Online"
-                        : "Combined UPI / Online"}
+                      {selectedOutletMeta ? "Outlet UPI / Online" : "Combined UPI / Online"}
                     </span>
                     <Smartphone className="w-4 h-4 text-blue-400" />
                   </div>
