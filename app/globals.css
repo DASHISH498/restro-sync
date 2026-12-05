@@ -1,7 +1,61 @@
 @import "tailwindcss";
 
 :root {
+  --rs-scroll-track: transparent;
+  --rs-scroll-thumb: rgba(148, 163, 184, 0.32);
+  --rs-scroll-thumb-hover: rgba(234, 88, 12, 0.72);
   color-scheme: light;
+}
+
+html[data-theme="dark"],
+.dark {
+  --rs-scroll-track: #0d1322;
+  --rs-scroll-thumb: rgba(100, 116, 139, 0.36);
+  --rs-scroll-thumb-hover: rgba(249, 115, 22, 0.75);
+}
+
+html[data-theme="light"],
+.light {
+  --rs-scroll-track: #f1f5f9;
+  --rs-scroll-thumb: rgba(100, 116, 139, 0.28);
+  --rs-scroll-thumb-hover: rgba(234, 88, 12, 0.65);
+}
+
+@layer base {
+  html {
+    scrollbar-width: thin;
+    scrollbar-color: var(--rs-scroll-thumb) var(--rs-scroll-track);
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--rs-scroll-thumb) var(--rs-scroll-track);
+  }
+
+  *::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: var(--rs-scroll-track);
+    border-radius: 9999px;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background-color: var(--rs-scroll-thumb);
+    border-radius: 9999px;
+    border: 1px solid transparent;
+    background-clip: content-box;
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: var(--rs-scroll-thumb-hover);
+  }
+
+  *::-webkit-scrollbar-corner {
+    background: transparent;
+  }
 }
 
 body {

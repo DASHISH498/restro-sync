@@ -40,6 +40,16 @@ import {
   Wine,
   Layers,
   ChevronDown,
+  Sun,
+  Moon,
+  LayoutDashboard,
+  TrendingUp,
+  Bell,
+  Menu,
+  Wallet,
+  ShoppingBag,
+  Activity,
+  BarChart3,
 } from 'lucide-react';
 
 interface Restaurant {
@@ -65,6 +75,7 @@ interface Restaurant {
 type ResetTargetRole = 'owner' | 'staff';
 type OutletTabMode = 'single' | 'multiple';
 type LoginStep = 'choose_role' | 'branch_pin' | 'malik_master';
+type UiThemeMode = 'dark' | 'light';
 
 interface PricingPlan {
   id: string;
@@ -87,6 +98,7 @@ interface BeforeInstallPromptEvent extends Event {
 const MASTER_PASS_STORAGE_KEY = 'restro_master_sales_password';
 const MALIK_VAULT_UNLOCKED_KEY = 'restro_malik_vault_unlocked';
 const ACCOUNT_PASSWORDS_STORAGE_KEY = 'restro_account_passwords_map';
+const THEME_STORAGE_KEY = 'restrosync_ui_theme';
 
 const GENERIC_LOGIN_ERROR =
   'Incorrect Email/Mobile or Password. Please check and try again.';
@@ -111,6 +123,18 @@ const FAQ_ITEMS = [
     q: 'What happens if I purchase a Lifetime plan?',
     a: 'Your restaurant gets one-time lifetime access without recurring renewal prompts or upgrade nudges for that tier.',
   },
+];
+
+const MONTHLY_CHART_DATA = [
+  { label: 'Jan', sales: 42, orders: 28 },
+  { label: 'Feb', sales: 34, orders: 46 },
+  { label: 'Mar', sales: 56, orders: 22 },
+  { label: 'Apr', sales: 38, orders: 31 },
+  { label: 'May', sales: 32, orders: 25 },
+  { label: 'Jun', sales: 26, orders: 29 },
+  { label: 'Jul', sales: 44, orders: 39 },
+  { label: 'Aug', sales: 36, orders: 24 },
+  { label: 'Sep', sales: 28, orders: 32 },
 ];
 
 function isLifetimePlanRecord(rest: Restaurant | null): boolean {
@@ -366,6 +390,9 @@ function formatRestaurantDisplayName(rest: Restaurant): string {
 export default function HomePage() {
   const router = useRouter();
 
+  const [uiTheme, setUiTheme] = useState<UiThemeMode>('dark');
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+
   const [restaurants, setRestaurants] = useState<Restaurant[]>([]);
   const [pricingTab, setPricingTab] = useState<OutletTabMode>('single');
   const [planErrorMsg, setPlanErrorMsg] = useState<string | null>(null);
@@ -388,7 +415,7 @@ export default function HomePage() {
     planLabel: '1 Month (₹1,115)',
   });
 
-  // Login Modal States (with top "Login as Super Admin" toggle + branch selector fallback)
+  // Login Modal States
   const [showLoginLookupModal, setShowLoginLookupModal] = useState(false);
   const [isSuperAdminLoginToggle, setIsSuperAdminLoginToggle] = useState(false);
   const [loginLookupId, setLoginLookupId] = useState('');
@@ -403,12 +430,12 @@ export default function HomePage() {
   const [selectedRestaurant, setSelectedRestaurant] = useState<Restaurant | null>(null);
   const [loginStep, setLoginStep] = useState<LoginStep>('branch_pin');
   const [malikMasterPass, setMalikMasterPass] = useState('');
-  const [isSettingMalikPass, setIsSettingMalikPass] = useState(false);
+  const [isSettingMalikPass] = useState(false);
   const [pin, setPin] = useState('');
   const [verifying, setVerifying] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
-  // Forgot PIN States (kept intact for legacy modal)
+  // Forgot PIN States
   const [isForgotMode, setIsForgotMode] = useState(false);
   const [resetTargetRole, setResetTargetRole] = useState<ResetTargetRole>('owner');
   const [recoveryPhone, setRecoveryPhone] = useState('');
@@ -431,11 +458,35 @@ export default function HomePage() {
   const [regPassword, setRegPassword] = useState('');
   const [regConfirmPassword, setRegConfirmPassword] = useState('');
   const [regTables, setRegTables] = useState<number>(10);
-  const [regOwnerPin, setRegOwnerPin] = useState('');
-  const [regStaffPin, setRegStaffPin] = useState('');
+  const [, setRegOwnerPin] = useState('');
+  const [, setRegStaffPin] = useState('');
   const [regMalikPassword, setRegMalikPassword] = useState('');
   const [registering, setRegistering] = useState(false);
   const [regError, setRegError] = useState('');
+
+  // Load saved theme preference
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(THEME_STORAGE_KEY);
+      if (saved === 'light' || saved === 'dark') {
+        setUiTheme(saved);
+      }
+    } catch {
+      // Ignore storage read error
+    }
+  }, []);
+
+  const handleToggleTheme = (nextTheme?: UiThemeMode) => {
+    setUiTheme((prev) => {
+      const target: UiThemeMode = nextTheme ?? (prev === 'dark' ? 'light' : 'dark');
+      try {
+        localStorage.setItem(THEME_STORAGE_KEY, target);
+      } catch {
+        // Ignore storage write error
+      }
+      return target;
+    });
+  };
 
   // PWA install prompt listener
   useEffect(() => {
@@ -458,7 +509,6 @@ export default function HomePage() {
     };
   }, []);
 
-  // Auto-hide download status notice after 3 seconds
   useEffect(() => {
     if (!appDownloadNotice) return;
     const timer = setTimeout(() => {
@@ -489,7 +539,6 @@ export default function HomePage() {
   }, [showRegisterModal, showLoginLookupModal, limitDialog.open, selectedRestaurant]);
 
   useEffect(() => {
-    // Auto-resume existing persistent session unless user explicitly logged out
     try {
       const existingRaw = localStorage.getItem('restro_session');
       if (existingRaw) {
@@ -762,6 +811,7 @@ export default function HomePage() {
   };
 
   const handleOpenLoginModal = () => {
+    setMobileNavOpen(false);
     setIsSuperAdminLoginToggle(false);
     setCandidateOutletsForPicker([]);
     setLoginLookupId('');
@@ -1219,6 +1269,7 @@ export default function HomePage() {
     amount = 599,
     isTrial = true
   ) => {
+    setMobileNavOpen(false);
     setIsTrialFlow(isTrial);
     setSelectedPlanId(planId);
     setSelectedPlanLabel(planName);
@@ -1487,6 +1538,7 @@ export default function HomePage() {
     );
   };
 
+  const isDark = uiTheme === 'dark';
   const activeResetLabel = resetTargetRole === 'owner' ? 'Branch' : 'Staff';
   const displayedPlans =
     pricingTab === 'single' ? SINGLE_OUTLET_PLANS : MULTIPLE_OUTLET_PLANS;
@@ -1498,34 +1550,102 @@ export default function HomePage() {
   const isSingleLocked = isPaidPlanSelected && outletMode === 'multiple';
   const isMultipleLocked = isPaidPlanSelected && outletMode === 'single';
 
+  const activeOutletCount = restaurants.length;
+  const totalTablesCount = restaurants.reduce(
+    (sum, r) => sum + (Number(r.total_tables) || 0),
+    0
+  );
+
   return (
-    <div className="min-h-screen bg-gradient-to-b from-orange-50/45 via-slate-50 to-slate-100/80 text-slate-900 flex flex-col">
-      {/* Header */}
-      <header className="bg-white/95 backdrop-blur-md border-b border-slate-200/80 sticky top-0 z-30">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3.5 sm:py-4 flex items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
-            <div className="bg-orange-600 text-white p-2 rounded-xl shadow-sm">
-              <UtensilsCrossed className="w-5 h-5" />
+    <div
+      className={`min-h-screen w-full flex flex-col text-sm lg:text-[15px] transition-colors duration-200 overflow-x-clip ${
+        isDark
+          ? 'bg-[#0d1322] text-slate-100'
+          : 'bg-gradient-to-b from-slate-50 via-white to-slate-100 text-slate-900'
+      }`}
+    >
+      {/* Full-Width Sticky Top Bar */}
+      <header
+        className={`w-full sticky top-0 z-30 border-b backdrop-blur-md transition-colors ${
+          isDark
+            ? 'bg-[#121a2e]/95 border-slate-800/90'
+            : 'bg-white/95 border-slate-200/90'
+        }`}
+      >
+        <div className="w-full px-3 sm:px-6 h-16 lg:h-[68px] flex items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen((prev) => !prev)}
+              aria-label="Toggle Navigation Menu"
+              className={`lg:hidden p-2 rounded-xl border transition shrink-0 ${
+                isDark
+                  ? 'bg-slate-800/80 border-slate-700 text-slate-200 hover:bg-slate-800'
+                  : 'bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200'
+              }`}
+            >
+              <Menu className="w-4 h-4" />
+            </button>
+
+            <div className="flex items-center gap-2.5 shrink-0">
+              <div className="bg-orange-600 text-white p-2 rounded-xl shadow-sm">
+                <UtensilsCrossed className="w-5 h-5" />
+              </div>
+              <span className="text-lg sm:text-xl lg:text-2xl font-extrabold tracking-tight whitespace-nowrap">
+                Restro<span className="text-orange-600">Sync</span>
+              </span>
             </div>
-            <span className="text-lg sm:text-xl font-extrabold tracking-tight text-slate-900 whitespace-nowrap">
-              Restro<span className="text-orange-600">Sync</span>
-            </span>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-            <a
-              href="#pricing"
-              className="hidden md:inline-block text-xs font-extrabold text-slate-600 hover:text-orange-600 transition whitespace-nowrap mr-1"
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+            {/* Dark / Light Theme Switcher */}
+            <div
+              role="group"
+              aria-label="Theme Switcher"
+              className={`inline-flex items-center p-1 rounded-xl border shrink-0 ${
+                isDark
+                  ? 'bg-[#18223a] border-slate-700/80'
+                  : 'bg-slate-100 border-slate-200'
+              }`}
             >
-              Plans &amp; Pricing
-            </a>
+              <button
+                type="button"
+                onClick={() => handleToggleTheme('dark')}
+                title="Dark Theme"
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-extrabold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
+                  isDark
+                    ? 'bg-indigo-600 text-white shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Moon className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden sm:inline">Dark</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleToggleTheme('light')}
+                title="Light Theme"
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-extrabold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
+                  !isDark
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                <Sun className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                <span className="hidden sm:inline">Light</span>
+              </button>
+            </div>
 
             <button
               type="button"
               onClick={handleOpenLoginModal}
-              className="bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 px-3.5 sm:px-4 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold flex items-center gap-1.5 transition whitespace-nowrap shrink-0"
+              className={`px-3.5 sm:px-4 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold flex items-center gap-1.5 border transition whitespace-nowrap shrink-0 cursor-pointer ${
+                isDark
+                  ? 'bg-[#18223a] hover:bg-[#202d4d] text-white border-slate-700'
+                  : 'bg-white hover:bg-slate-50 text-slate-800 border-slate-300'
+              }`}
             >
-              <LogIn className="w-4 h-4 text-orange-600 shrink-0" />
+              <LogIn className="w-4 h-4 text-orange-500 shrink-0" />
               <span>Login</span>
             </button>
 
@@ -1534,7 +1654,7 @@ export default function HomePage() {
               onClick={() =>
                 handleOpenRegisterModal('7-Day Trial', 'single', '1_month', 599, true)
               }
-              className="bg-orange-600 hover:bg-orange-700 text-white px-3.5 sm:px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-1.5 shadow-sm transition whitespace-nowrap shrink-0"
+              className="bg-orange-600 hover:bg-orange-700 text-white px-3.5 sm:px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-1.5 shadow-sm transition whitespace-nowrap shrink-0 cursor-pointer"
             >
               <UserPlus className="w-4 h-4 shrink-0" />
               <span>Sign Up</span>
@@ -1543,488 +1663,1196 @@ export default function HomePage() {
         </div>
       </header>
 
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 pt-12 sm:pt-16 pb-20">
-        {/* Hero Section with Windows & Mac App Install Buttons */}
-        <div className="text-center max-w-3xl mx-auto">
-          <span className="inline-flex items-center gap-1.5 bg-orange-100/90 text-orange-700 border border-orange-200/80 text-xs font-bold px-3.5 py-1 rounded-full mb-5">
-            <Sparkles className="w-3.5 h-3.5" />
-            7-Day Free Trial (1 Per Mobile) • Private Account Login
-          </span>
-
-          <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight text-slate-900 leading-[1.15]">
-            From Table Straight to Kitchen —{' '}
-            <span className="text-orange-600">Smart Restaurant POS &amp; KDS</span>
-          </h1>
-
-          <p className="text-sm sm:text-base text-slate-600 mt-4 max-w-2xl mx-auto leading-relaxed">
-            Sign in with your Email or Mobile Number &amp; Password, or sign up in minutes to
-            manage Table Orders, QR Menus, and Live Kitchen Display in real time.
-          </p>
-
-          <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-3 sm:gap-4">
-            <button
-              type="button"
-              onClick={() => handleDesktopAppDownload('windows')}
-              className="w-full sm:w-auto bg-slate-900 hover:bg-slate-800 text-white px-6 py-3.5 rounded-2xl text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2.5 shadow-md transition"
+      {/* Full-Width Workspace Shell: Sticky Left Sidebar + Expanding Main Content */}
+      <div className="flex-1 w-full flex items-stretch relative">
+        {/* Mobile Sidebar Drawer */}
+        {mobileNavOpen && (
+          <div
+            onClick={() => setMobileNavOpen(false)}
+            className="fixed inset-0 bg-black/60 backdrop-blur-xs z-40 lg:hidden"
+          >
+            <aside
+              onClick={(e) => e.stopPropagation()}
+              className={`w-64 h-full p-4 flex flex-col justify-between border-r overflow-y-auto ${
+                isDark
+                  ? 'bg-[#121a2e] border-slate-800 text-slate-200'
+                  : 'bg-white border-slate-200 text-slate-800'
+              }`}
             >
-              <Monitor className="w-4 h-4 text-orange-400 shrink-0" />
-              <span>Download App for Windows</span>
-            </button>
+              <div className="space-y-5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-extrabold uppercase tracking-wider text-orange-500">
+                    Workspace Menu
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setMobileNavOpen(false)}
+                    className="p-1.5 rounded-lg hover:bg-slate-800/40"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
 
-            <button
-              type="button"
-              onClick={() => handleDesktopAppDownload('mac')}
-              className="w-full sm:w-auto bg-white hover:bg-orange-50/50 text-slate-900 border-2 border-slate-200 hover:border-orange-500 px-6 py-3.5 rounded-2xl text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2.5 shadow-sm transition"
-            >
-              <Laptop className="w-4 h-4 text-orange-600 shrink-0" />
-              <span>Download App for Mac</span>
-            </button>
-          </div>
-
-          {appDownloadNotice && (
-            <div className="mt-4 inline-flex items-center gap-2 bg-orange-50 border border-orange-200 text-orange-800 text-xs font-bold px-4 py-2 rounded-xl">
-              <span>{appDownloadNotice}</span>
-              <button
-                type="button"
-                onClick={() => setAppDownloadNotice(null)}
-                className="text-orange-600 hover:text-orange-900 font-extrabold ml-1"
-              >
-                ×
-              </button>
-            </div>
-          )}
-        </div>
-
-        {/* Core Features */}
-        <section className="mt-20 max-w-6xl mx-auto">
-          <div className="text-center max-w-xl mx-auto mb-8">
-            <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900">
-              Everything in One Portal
-            </h2>
-            <p className="text-xs sm:text-sm text-slate-500 mt-1">
-              Designed for speed across dine-in tables, kitchen counters, and owner billing.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            <div className="bg-white p-6 rounded-2xl border border-slate-200/90 shadow-sm hover:border-orange-200 hover:shadow-md transition">
-              <div className="w-11 h-11 rounded-xl bg-orange-100 text-orange-600 flex items-center justify-center mb-4">
-                <QrCode className="w-5 h-5" />
+                <nav className="space-y-1 text-xs font-bold">
+                  <a
+                    href="#overview"
+                    onClick={() => setMobileNavOpen(false)}
+                    className={`flex items-center gap-2.5 px-3 py-2.5 rounded-xl ${
+                      isDark
+                        ? 'bg-indigo-600/20 text-indigo-300 border border-indigo-500/30'
+                        : 'bg-orange-50 text-orange-700'
+                    }`}
+                  >
+                    <LayoutDashboard className="w-4 h-4 shrink-0" />
+                    <span>Overview &amp; Sign In</span>
+                  </a>
+                  <a
+                    href="#features"
+                    onClick={() => setMobileNavOpen(false)}
+                    className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl hover:bg-orange-500/10"
+                  >
+                    <ChefHat className="w-4 h-4 shrink-0" />
+                    <span>POS, QR &amp; KDS</span>
+                  </a>
+                  <a
+                    href="#pricing"
+                    onClick={() => setMobileNavOpen(false)}
+                    className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl hover:bg-orange-500/10"
+                  >
+                    <Crown className="w-4 h-4 shrink-0" />
+                    <span>Plans &amp; Pricing</span>
+                  </a>
+                  <a
+                    href="#faq"
+                    onClick={() => setMobileNavOpen(false)}
+                    className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl hover:bg-orange-500/10"
+                  >
+                    <Bell className="w-4 h-4 shrink-0" />
+                    <span>Help &amp; FAQ</span>
+                  </a>
+                </nav>
               </div>
-              <h3 className="font-extrabold text-slate-900 text-base">
-                1. Auto Table QR &amp; Cart
-              </h3>
-              <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">
-                Dedicated QR code for every table. Customers scan and order directly without
-                installing an app.
-              </p>
-            </div>
 
-            <div className="bg-white p-6 rounded-2xl border border-slate-200/90 shadow-sm hover:border-emerald-200 hover:shadow-md transition">
-              <div className="w-11 h-11 rounded-xl bg-emerald-100 text-emerald-600 flex items-center justify-center mb-4">
-                <ChefHat className="w-5 h-5" />
+              <div className="space-y-2 pt-4 border-t border-slate-800/40">
+                <button
+                  type="button"
+                  onClick={handleOpenLoginModal}
+                  className="w-full py-2.5 px-3 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-extrabold transition"
+                >
+                  Account Login
+                </button>
               </div>
-              <h3 className="font-extrabold text-slate-900 text-base">
-                2. Live Kitchen Display (KDS)
-              </h3>
-              <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">
-                Get instant alerts and live KOT tickets on the kitchen screen as soon as an order
-                arrives.
-              </p>
-            </div>
-
-            <div className="bg-white p-6 rounded-2xl border border-slate-200/90 shadow-sm hover:border-blue-200 hover:shadow-md transition">
-              <div className="w-11 h-11 rounded-xl bg-blue-100 text-blue-600 flex items-center justify-center mb-4">
-                <Receipt className="w-5 h-5" />
-              </div>
-              <h3 className="font-extrabold text-slate-900 text-base">
-                3. Easy Menu &amp; Billing
-              </h3>
-              <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">
-                Real-time dish availability toggle, Cash/UPI settlement, and daily sales tracking.
-              </p>
-            </div>
+            </aside>
           </div>
-        </section>
+        )}
 
-        {/* How It Works */}
-        <section className="mt-20 max-w-6xl mx-auto">
-          <div className="text-center max-w-2xl mx-auto mb-8">
-            <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900">
-              Go Live in 3 Simple Steps
-            </h2>
-            <p className="text-xs sm:text-sm text-slate-500 mt-1">
-              No complex hardware installation—start taking orders the same day.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            <div className="bg-white p-6 rounded-2xl border border-slate-200/90 shadow-sm hover:border-orange-200 transition">
-              <span className="inline-block text-[11px] font-extrabold uppercase tracking-wider text-orange-600 bg-orange-50 px-2.5 py-0.5 rounded-full">
-                Step 01
-              </span>
-              <h3 className="font-extrabold text-slate-900 text-base mt-3">
-                Register &amp; Configure Tables
-              </h3>
-              <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">
-                Create your restaurant account, set your login credentials &amp; passwords, and enter
-                your table count.
-              </p>
-            </div>
-
-            <div className="bg-white p-6 rounded-2xl border border-slate-200/90 shadow-sm hover:border-orange-200 transition">
-              <span className="inline-block text-[11px] font-extrabold uppercase tracking-wider text-orange-600 bg-orange-50 px-2.5 py-0.5 rounded-full">
-                Step 02
-              </span>
-              <h3 className="font-extrabold text-slate-900 text-base mt-3">
-                Share QR &amp; Open Kitchen Screen
-              </h3>
-              <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">
-                Guests scan table QRs to browse and place orders while kitchen staff track KOTs
-                live.
-              </p>
-            </div>
-
-            <div className="bg-white p-6 rounded-2xl border border-slate-200/90 shadow-sm hover:border-orange-200 transition">
-              <span className="inline-block text-[11px] font-extrabold uppercase tracking-wider text-orange-600 bg-orange-50 px-2.5 py-0.5 rounded-full">
-                Step 03
-              </span>
-              <h3 className="font-extrabold text-slate-900 text-base mt-3">
-                Settle Bills &amp; Track Sales
-              </h3>
-              <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">
-                Manage Cash/UPI payments, search invoices or UTRs, and monitor daily or multi-outlet
-                sales.
-              </p>
-            </div>
-          </div>
-        </section>
-
-        {/* Pricing Section */}
-        <section id="pricing" className="mt-24 scroll-mt-24">
-          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-8">
+        {/* Sticky Desktop Left Sidebar */}
+        <aside
+          className={`hidden lg:flex w-64 xl:w-72 shrink-0 flex-col justify-between border-r p-4 xl:p-5 sticky top-16 lg:top-[68px] min-h-[calc(100vh-68px)] max-h-[calc(100vh-68px)] overflow-y-auto z-20 ${
+            isDark
+              ? 'bg-[#121a2e] border-slate-800/90'
+              : 'bg-white border-slate-200/90'
+          }`}
+        >
+          <div className="space-y-6">
             <div>
-              <span className="inline-flex items-center gap-1.5 bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-extrabold px-3.5 py-1 rounded-full mb-2.5">
-                <Sparkles className="w-3.5 h-3.5" /> Simple &amp; Transparent Plans
-              </span>
-              <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900">
-                Choose the Best Plan for Your Restaurant
-              </h2>
-              <p className="text-xs sm:text-sm text-slate-500 mt-1.5">
-                Select a plan to open registration, fill details, complete payment, and launch your
-                dashboard.
+              <p
+                className={`px-3 text-xs font-extrabold uppercase tracking-wider mb-2.5 ${
+                  isDark ? 'text-slate-400' : 'text-slate-500'
+                }`}
+              >
+                Navigation
               </p>
-            </div>
-
-            <div className="inline-flex bg-slate-200/80 p-1 rounded-2xl border border-slate-300/70 self-start md:self-auto shrink-0 max-w-full overflow-x-auto">
-              <button
-                type="button"
-                onClick={() => {
-                  setPricingTab('single');
-                  setPlanErrorMsg(null);
-                }}
-                className={`px-3.5 sm:px-4 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold flex items-center gap-2 transition cursor-pointer whitespace-nowrap shrink-0 ${
-                  pricingTab === 'single'
-                    ? 'bg-slate-900 text-white shadow-sm'
-                    : 'text-slate-700 hover:text-slate-900'
-                }`}
-              >
-                <Store className="w-4 h-4 shrink-0" />
-                <span>Single Outlet</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setPricingTab('multiple');
-                  setPlanErrorMsg(null);
-                }}
-                className={`px-3.5 sm:px-4 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold flex items-center gap-2 transition cursor-pointer whitespace-nowrap shrink-0 ${
-                  pricingTab === 'multiple'
-                    ? 'bg-orange-600 text-white shadow-sm'
-                    : 'text-slate-700 hover:text-slate-900'
-                }`}
-              >
-                <Building2 className="w-4 h-4 shrink-0" />
-                <span>Multiple Outlets</span>
-              </button>
-            </div>
-          </div>
-
-          {planErrorMsg && (
-            <div className="mb-6 bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-2xl text-xs sm:text-sm font-bold">
-              {planErrorMsg}
-            </div>
-          )}
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-            {displayedPlans.map((plan) => {
-              const isLifetime = plan.id.includes('lifetime');
-              return (
-                <div
-                  key={plan.id}
-                  className={`rounded-3xl p-5 flex flex-col justify-between transition relative ${
-                    plan.popular
-                      ? 'bg-slate-900 text-white border-2 border-orange-500 shadow-xl'
-                      : isLifetime
-                      ? 'bg-gradient-to-b from-amber-50/80 to-white text-slate-900 border-2 border-amber-300 shadow-sm'
-                      : 'bg-white text-slate-900 border border-slate-200 shadow-sm hover:border-orange-300'
+              <nav className="space-y-1.5 text-sm font-bold">
+                <a
+                  href="#overview"
+                  className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl transition ${
+                    isDark
+                      ? 'bg-[#1b2744] text-white border border-indigo-500/30'
+                      : 'bg-orange-50 text-orange-700 border border-orange-200/70'
                   }`}
                 >
-                  {plan.popular && (
-                    <span className="absolute -top-3 left-1/2 -translate-x-1/2 bg-orange-600 text-white text-[10px] font-extrabold uppercase tracking-wider px-3 py-1 rounded-full shadow whitespace-nowrap">
-                      Most Popular
-                    </span>
-                  )}
+                  <LayoutDashboard className="w-4 h-4 text-orange-500 shrink-0" />
+                  <span>Dashboard &amp; Auth</span>
+                </a>
+                <a
+                  href="#features"
+                  className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl transition ${
+                    isDark
+                      ? 'text-slate-300 hover:bg-[#18223a] hover:text-white'
+                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                  }`}
+                >
+                  <QrCode className="w-4 h-4 shrink-0" />
+                  <span>QR Menu &amp; Live KDS</span>
+                </a>
+                <a
+                  href="#pricing"
+                  className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl transition ${
+                    isDark
+                      ? 'text-slate-300 hover:bg-[#18223a] hover:text-white'
+                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                  }`}
+                >
+                  <Crown className="w-4 h-4 shrink-0" />
+                  <span>Plans &amp; Pricing</span>
+                </a>
+                <a
+                  href="#faq"
+                  className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl transition ${
+                    isDark
+                      ? 'text-slate-300 hover:bg-[#18223a] hover:text-white'
+                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                  }`}
+                >
+                  <Activity className="w-4 h-4 shrink-0" />
+                  <span>Quick FAQ</span>
+                </a>
+              </nav>
+            </div>
 
+            <div>
+              <p
+                className={`px-3 text-xs font-extrabold uppercase tracking-wider mb-2.5 ${
+                  isDark ? 'text-slate-400' : 'text-slate-500'
+                }`}
+              >
+                Quick Actions
+              </p>
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  onClick={handleOpenLoginModal}
+                  className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-extrabold transition cursor-pointer ${
+                    isDark
+                      ? 'bg-orange-600 hover:bg-orange-700 text-white'
+                      : 'bg-slate-900 hover:bg-slate-800 text-white'
+                  }`}
+                >
+                  <span>Sign In to Account</span>
+                  <ArrowRight className="w-4 h-4 shrink-0" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleOpenRegisterModal('7-Day Trial', 'single', '1_month', 599, true)
+                  }
+                  className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs lg:text-sm font-bold border transition cursor-pointer ${
+                    isDark
+                      ? 'border-slate-700/80 text-slate-200 hover:bg-[#18223a]'
+                      : 'border-slate-200 text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  <span>Start 7-Day Trial</span>
+                  <Sparkles className="w-4 h-4 text-orange-500 shrink-0" />
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div
+            className={`p-3.5 rounded-2xl border text-xs ${
+              isDark
+                ? 'bg-[#172138] border-slate-700/70 text-slate-300'
+                : 'bg-slate-50 border-slate-200 text-slate-600'
+            }`}
+          >
+            <p className="font-extrabold text-xs uppercase tracking-wider text-orange-500">
+              Desktop Apps
+            </p>
+            <div className="mt-2.5 grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => handleDesktopAppDownload('windows')}
+                className={`py-2 px-2.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 border transition cursor-pointer ${
+                  isDark
+                    ? 'bg-[#121a2e] border-slate-700 hover:border-orange-500 text-slate-200'
+                    : 'bg-white border-slate-200 hover:border-orange-500 text-slate-800'
+                }`}
+              >
+                <Monitor className="w-3.5 h-3.5 text-orange-500 shrink-0" />
+                <span>Win</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDesktopAppDownload('mac')}
+                className={`py-2 px-2.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 border transition cursor-pointer ${
+                  isDark
+                    ? 'bg-[#121a2e] border-slate-700 hover:border-orange-500 text-slate-200'
+                    : 'bg-white border-slate-200 hover:border-orange-500 text-slate-800'
+                }`}
+              >
+                <Laptop className="w-3.5 h-3.5 text-orange-500 shrink-0" />
+                <span>Mac</span>
+              </button>
+            </div>
+          </div>
+        </aside>
+
+        {/* Expanding Main Content Area */}
+        <main className="flex-1 min-w-0 px-3 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-8">
+          {/* Header Banner & Instant Account Access */}
+          <section id="overview" className="space-y-5">
+            <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+              <div>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
+                    RestroSync Operations Console
+                  </h1>
+                  <span
+                    className={`inline-flex items-center gap-1.5 text-xs font-extrabold px-3 py-1 rounded-full ${
+                      isDark
+                        ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                        : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                    }`}
+                  >
+                    <Sparkles className="w-3.5 h-3.5" /> 7-Day Free Trial (1 Per Mobile)
+                  </span>
+                </div>
+                <p
+                  className={`text-sm lg:text-[15px] mt-1.5 ${
+                    isDark ? 'text-slate-400' : 'text-slate-600'
+                  }`}
+                >
+                  Sign in with your registered Email or Mobile Number &amp; Password, or create a
+                  new restaurant account to launch POS, QR Ordering &amp; Live KDS.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleOpenLoginModal}
+                  className="bg-orange-600 hover:bg-orange-700 text-white px-4 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold flex items-center gap-2 shadow-sm transition cursor-pointer"
+                >
+                  <LogIn className="w-4 h-4 shrink-0" />
+                  <span>Login to Dashboard</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleOpenRegisterModal('7-Day Trial', 'single', '1_month', 599, true)
+                  }
+                  className={`px-4 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold flex items-center gap-2 border transition cursor-pointer ${
+                    isDark
+                      ? 'bg-[#18223a] hover:bg-[#202d4d] text-white border-slate-700'
+                      : 'bg-white hover:bg-slate-50 text-slate-900 border-slate-300'
+                  }`}
+                >
+                  <UserPlus className="w-4 h-4 text-orange-500 shrink-0" />
+                  <span>Create Account</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleDesktopAppDownload('windows')}
+                  className={`px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-1.5 border transition cursor-pointer ${
+                    isDark
+                      ? 'bg-[#141d33] hover:bg-[#1c2845] text-slate-200 border-slate-700/80'
+                      : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200'
+                  }`}
+                >
+                  <Monitor className="w-4 h-4 text-orange-500 shrink-0" />
+                  <span>Windows</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleDesktopAppDownload('mac')}
+                  className={`px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-1.5 border transition cursor-pointer ${
+                    isDark
+                      ? 'bg-[#141d33] hover:bg-[#1c2845] text-slate-200 border-slate-700/80'
+                      : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200'
+                  }`}
+                >
+                  <Laptop className="w-4 h-4 text-orange-500 shrink-0" />
+                  <span>Mac</span>
+                </button>
+              </div>
+            </div>
+
+            {appDownloadNotice && (
+              <div
+                className={`flex items-center justify-between gap-2 px-4 py-3 rounded-xl text-xs sm:text-sm font-bold border ${
+                  isDark
+                    ? 'bg-orange-500/15 border-orange-500/40 text-orange-200'
+                    : 'bg-orange-50 border-orange-200 text-orange-800'
+                }`}
+              >
+                <span>{appDownloadNotice}</span>
+                <button
+                  type="button"
+                  onClick={() => setAppDownloadNotice(null)}
+                  className="font-extrabold px-1.5"
+                >
+                  ×
+                </button>
+              </div>
+            )}
+
+            {/* Top KPI Cards Row */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+              <div
+                className={`rounded-2xl p-5 border transition ${
+                  isDark
+                    ? 'bg-[#162038]/90 border-slate-800/90 shadow-lg'
+                    : 'bg-white border-slate-200/90 shadow-xs'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-2xl font-extrabold">
+                    {activeOutletCount > 0 ? `${activeOutletCount} Live` : '100% Cloud'}
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-xs font-extrabold text-emerald-400 bg-emerald-500/10 px-2.5 py-0.5 rounded-full">
+                    <TrendingUp className="w-3.5 h-3.5" /> Real-time
+                  </span>
+                </div>
+                <p
+                  className={`text-xs lg:text-sm mt-1.5 ${
+                    isDark ? 'text-slate-400' : 'text-slate-500'
+                  }`}
+                >
+                  Active Restaurants &amp; Outlets
+                </p>
+                <div className="mt-4 h-1.5 w-full rounded-full bg-indigo-500/15 overflow-hidden">
+                  <div className="h-full w-4/5 rounded-full bg-gradient-to-r from-indigo-500 via-purple-500 to-orange-500" />
+                </div>
+              </div>
+
+              <div
+                className={`rounded-2xl p-5 border transition ${
+                  isDark
+                    ? 'bg-[#162038]/90 border-slate-800/90 shadow-lg'
+                    : 'bg-white border-slate-200/90 shadow-xs'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-2xl font-extrabold">
+                    {totalTablesCount > 0 ? `${totalTablesCount} Tables` : 'Instant QR'}
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-xs font-extrabold text-amber-400 bg-amber-500/10 px-2.5 py-0.5 rounded-full">
+                    <QrCode className="w-3.5 h-3.5" /> Zero App
+                  </span>
+                </div>
+                <p
+                  className={`text-xs lg:text-sm mt-1.5 ${
+                    isDark ? 'text-slate-400' : 'text-slate-500'
+                  }`}
+                >
+                  Configured Table Ordering Capacity
+                </p>
+                <div className="mt-4 h-1.5 w-full rounded-full bg-amber-500/15 overflow-hidden">
+                  <div className="h-full w-3/4 rounded-full bg-gradient-to-r from-amber-400 to-orange-500" />
+                </div>
+              </div>
+
+              <div
+                className={`rounded-2xl p-5 border transition ${
+                  isDark
+                    ? 'bg-[#162038]/90 border-slate-800/90 shadow-lg'
+                    : 'bg-white border-slate-200/90 shadow-xs'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-2xl font-extrabold">Live KOT</span>
+                  <span className="inline-flex items-center gap-1 text-xs font-extrabold text-cyan-400 bg-cyan-500/10 px-2.5 py-0.5 rounded-full">
+                    <ChefHat className="w-3.5 h-3.5" /> Kitchen KDS
+                  </span>
+                </div>
+                <p
+                  className={`text-xs lg:text-sm mt-1.5 ${
+                    isDark ? 'text-slate-400' : 'text-slate-500'
+                  }`}
+                >
+                  Instant Order Tickets &amp; Prep Status
+                </p>
+                <div className="mt-4 h-1.5 w-full rounded-full bg-cyan-500/15 overflow-hidden">
+                  <div className="h-full w-5/6 rounded-full bg-gradient-to-r from-cyan-400 to-indigo-500" />
+                </div>
+              </div>
+
+              <div
+                className={`rounded-2xl p-5 border transition ${
+                  isDark
+                    ? 'bg-[#162038]/90 border-slate-800/90 shadow-lg'
+                    : 'bg-white border-slate-200/90 shadow-xs'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-2xl font-extrabold">₹599 / mo</span>
+                  <span className="inline-flex items-center gap-1 text-xs font-extrabold text-orange-400 bg-orange-500/10 px-2.5 py-0.5 rounded-full">
+                    <Wallet className="w-3.5 h-3.5" /> Cash &amp; UPI
+                  </span>
+                </div>
+                <p
+                  className={`text-xs lg:text-sm mt-1.5 ${
+                    isDark ? 'text-slate-400' : 'text-slate-500'
+                  }`}
+                >
+                  Transparent Billing &amp; Multi-Outlet Plans
+                </p>
+                <div className="mt-4 h-1.5 w-full rounded-full bg-orange-500/15 overflow-hidden">
+                  <div className="h-full w-2/3 rounded-full bg-gradient-to-r from-orange-500 to-pink-500" />
+                </div>
+              </div>
+            </div>
+
+            {/* Analytics & Order Status Grid */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+              <div
+                className={`lg:col-span-8 rounded-2xl p-5 sm:p-6 border flex flex-col justify-between ${
+                  isDark
+                    ? 'bg-[#162038]/90 border-slate-800/90 shadow-lg'
+                    : 'bg-white border-slate-200/90 shadow-xs'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-5">
                   <div>
-                    <div className="flex items-center justify-between gap-1.5">
-                      <h3 className="text-base font-extrabold">{plan.duration}</h3>
-                      {plan.badge && (
-                        <span
-                          className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full whitespace-nowrap shrink-0 ${
-                            plan.popular
-                              ? 'bg-orange-500/20 text-orange-300'
-                              : isLifetime
-                              ? 'bg-amber-200/70 text-amber-900'
-                              : 'bg-emerald-50 text-emerald-700'
-                          }`}
-                        >
-                          {plan.badge}
-                        </span>
-                      )}
-                    </div>
+                    <h2 className="text-lg sm:text-xl font-extrabold flex items-center gap-2">
+                      <BarChart3 className="w-5 h-5 text-orange-500" />
+                      <span>Order Volume &amp; Table Velocity</span>
+                    </h2>
                     <p
-                      className={`text-[11px] mt-0.5 ${
-                        plan.popular ? 'text-slate-400' : 'text-slate-500'
+                      className={`text-xs lg:text-sm mt-0.5 ${
+                        isDark ? 'text-slate-400' : 'text-slate-500'
                       }`}
                     >
-                      {plan.subtitle}
+                      Dine-in tables, QR carts &amp; KOT throughput overview
                     </p>
+                  </div>
+                  <div className="flex items-center gap-4 text-xs font-bold">
+                    <span className="inline-flex items-center gap-1.5 text-pink-400">
+                      <span className="w-2.5 h-2.5 rounded-full bg-pink-500" /> Dine-In
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 text-lime-400">
+                      <span className="w-2.5 h-2.5 rounded-full bg-lime-400" /> QR / Takeaway
+                    </span>
+                  </div>
+                </div>
 
-                    <div className="mt-4 pb-4 border-b border-slate-200/30">
-                      <span className="text-2xl sm:text-3xl font-extrabold">{plan.price}</span>
+                <div className="grid grid-cols-9 gap-2 sm:gap-3 items-end h-44 pt-4 border-b border-slate-700/30 pb-3">
+                  {MONTHLY_CHART_DATA.map((col) => (
+                    <div
+                      key={col.label}
+                      className="flex flex-col items-center justify-end h-full gap-1.5"
+                    >
+                      <div className="w-full flex items-end justify-center gap-0.5 sm:gap-1 h-32">
+                        <div
+                          style={{ height: `${Math.min(100, col.sales + 20)}%` }}
+                          className="w-2 sm:w-2.5 rounded-t-md bg-pink-500/85 transition-all"
+                        />
+                        <div
+                          style={{ height: `${Math.min(100, col.orders + 20)}%` }}
+                          className="w-2 sm:w-2.5 rounded-t-md bg-lime-400/85 transition-all"
+                        />
+                      </div>
                       <span
-                        className={`block text-[11px] mt-1 ${
-                          plan.popular ? 'text-slate-400' : 'text-slate-500'
+                        className={`text-xs font-bold ${
+                          isDark ? 'text-slate-400' : 'text-slate-500'
                         }`}
                       >
-                        {plan.perMonth || `${plan.duration} Plan`}
+                        {col.label}
                       </span>
                     </div>
+                  ))}
+                </div>
 
-                    <ul className="mt-4 space-y-2 text-xs">
-                      {plan.features.map((feat) => (
-                        <li key={feat} className="flex items-start gap-2">
-                          <Check
-                            className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
-                              plan.popular ? 'text-orange-400' : 'text-emerald-600'
-                            }`}
-                          />
-                          <span className={plan.popular ? 'text-slate-200' : 'text-slate-600'}>
-                            {feat}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-
-                  <div className="mt-6 space-y-2">
-                    <button
-                      type="button"
-                      onClick={() => handleSelectPlanOpenRegistration(plan, pricingTab)}
-                      className={`w-full py-2.5 rounded-2xl text-xs font-extrabold transition ${
-                        plan.popular
-                          ? 'bg-orange-600 hover:bg-orange-700 text-white shadow-md'
-                          : isLifetime
-                          ? 'bg-amber-500 hover:bg-amber-600 text-slate-950'
-                          : 'bg-slate-900 hover:bg-slate-800 text-white'
-                      }`}
-                    >
-                      Select {plan.price} &amp; Sign Up →
-                    </button>
-
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4">
+                  <div
+                    className={`p-4 rounded-xl border flex items-center justify-between ${
+                      isDark
+                        ? 'bg-[#11192c] border-slate-800'
+                        : 'bg-slate-50 border-slate-200/80'
+                    }`}
+                  >
+                    <div>
+                      <p className="text-xs font-bold text-slate-400">
+                        Single Outlet Trial
+                      </p>
+                      <p className="text-base lg:text-lg font-extrabold mt-0.5">7 Days Free</p>
+                      <p className="text-xs text-emerald-400 font-bold">
+                        QR + KDS + Billing
+                      </p>
+                    </div>
                     <button
                       type="button"
                       onClick={() =>
-                        handleOpenRegisterModal(
-                          `7-Day Trial • ${plan.duration} (${plan.price})`,
-                          pricingTab,
-                          plan.id,
-                          plan.amount,
-                          true
-                        )
+                        handleOpenRegisterModal('7-Day Trial', 'single', '1_month', 599, true)
                       }
-                      className={`w-full py-1.5 rounded-xl text-[11px] font-bold transition ${
-                        plan.popular
-                          ? 'text-slate-300 hover:text-white'
-                          : 'text-slate-500 hover:text-slate-900'
+                      className="px-3.5 py-2 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs sm:text-sm font-extrabold transition cursor-pointer"
+                    >
+                      Start →
+                    </button>
+                  </div>
+
+                  <div
+                    className={`p-4 rounded-xl border flex items-center justify-between ${
+                      isDark
+                        ? 'bg-[#11192c] border-slate-800'
+                        : 'bg-slate-50 border-slate-200/80'
+                    }`}
+                  >
+                    <div>
+                      <p className="text-xs font-bold text-slate-400">
+                        Existing Account
+                      </p>
+                      <p className="text-base lg:text-lg font-extrabold mt-0.5">Owner / Super Admin</p>
+                      <p className="text-xs text-indigo-400 font-bold">
+                        Email or Mobile Login
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleOpenLoginModal}
+                      className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-extrabold border transition cursor-pointer ${
+                        isDark
+                          ? 'bg-[#19243f] border-slate-700 text-white hover:bg-[#223154]'
+                          : 'bg-white border-slate-300 text-slate-900 hover:bg-slate-100'
                       }`}
                     >
-                      Start 7-Day Free Trial
+                      Login →
                     </button>
                   </div>
                 </div>
-              );
-            })}
-          </div>
-        </section>
-
-        {/* Built For Every Food Business */}
-        <section className="mt-24 max-w-6xl mx-auto">
-          <div className="text-center max-w-xl mx-auto mb-8">
-            <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900">
-              Built for Every Food Business
-            </h2>
-            <p className="text-xs sm:text-sm text-slate-500 mt-1">
-              Adaptable workflows for solo outlets, busy kitchens, and multi-branch brands.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-            <div className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-sm hover:border-amber-200 transition">
-              <div className="w-10 h-10 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center mb-3">
-                <Coffee className="w-5 h-5" />
               </div>
-              <h3 className="font-extrabold text-slate-900 text-sm">Cafes &amp; Bakeries</h3>
-              <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-                Fast table QR ordering, quick stock toggles, and smooth counter billing.
-              </p>
-            </div>
 
-            <div className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-sm hover:border-orange-200 transition">
-              <div className="w-10 h-10 rounded-xl bg-orange-100 text-orange-600 flex items-center justify-center mb-3">
-                <Flame className="w-5 h-5" />
-              </div>
-              <h3 className="font-extrabold text-slate-900 text-sm">QSR &amp; Fast Food</h3>
-              <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-                Rapid kitchen ticket flow during peak rush hours without missed orders.
-              </p>
-            </div>
+              <div
+                className={`lg:col-span-4 rounded-2xl p-5 sm:p-6 border flex flex-col justify-between ${
+                  isDark
+                    ? 'bg-[#162038]/90 border-slate-800/90 shadow-lg'
+                    : 'bg-white border-slate-200/90 shadow-xs'
+                }`}
+              >
+                <div>
+                  <h2 className="text-lg sm:text-xl font-extrabold">
+                    Kitchen &amp; Billing Split
+                  </h2>
+                  <p
+                    className={`text-xs lg:text-sm mt-0.5 ${
+                      isDark ? 'text-slate-400' : 'text-slate-500'
+                    }`}
+                  >
+                    Streamlined sync from table order to final bill
+                  </p>
 
-            <div className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-sm hover:border-purple-200 transition">
-              <div className="w-10 h-10 rounded-xl bg-purple-100 text-purple-600 flex items-center justify-center mb-3">
-                <Wine className="w-5 h-5" />
-              </div>
-              <h3 className="font-extrabold text-slate-900 text-sm">Dine-In Restaurants</h3>
-              <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-                Organized table-wise order tracking, digital receipts, and payment splits.
-              </p>
-            </div>
+                  <div className="mt-5 flex items-center justify-center">
+                    <div
+                      className={`w-36 h-36 rounded-full flex items-center justify-center border-8 ${
+                        isDark
+                          ? 'border-indigo-500/70 bg-[#11192c]'
+                          : 'border-orange-500/80 bg-orange-50/40'
+                      }`}
+                    >
+                      <div className="text-center">
+                        <span className="text-2xl font-extrabold block">
+                          {activeOutletCount}
+                        </span>
+                        <span className="text-xs font-bold text-slate-400">
+                          Outlets Listed
+                        </span>
+                      </div>
+                    </div>
+                  </div>
 
-            <div className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-sm hover:border-emerald-200 transition">
-              <div className="w-10 h-10 rounded-xl bg-emerald-100 text-emerald-600 flex items-center justify-center mb-3">
-                <Layers className="w-5 h-5" />
-              </div>
-              <h3 className="font-extrabold text-slate-900 text-sm">Multi-Outlet Brands</h3>
-              <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-                Centralized owner oversight across branches with individual branch passwords.
-              </p>
-            </div>
-          </div>
-        </section>
+                  <div className="mt-5 space-y-2.5 text-xs lg:text-sm">
+                    <div className="flex items-center justify-between">
+                      <span className="flex items-center gap-2 font-bold">
+                        <span className="w-2.5 h-2.5 rounded-full bg-orange-500" />
+                        QR Table Ordering
+                      </span>
+                      <span className="font-extrabold text-slate-400">Instant</span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="flex items-center gap-2 font-bold">
+                        <span className="w-2.5 h-2.5 rounded-full bg-emerald-400" />
+                        Live Kitchen Display
+                      </span>
+                      <span className="font-extrabold text-slate-400">Real-Time</span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="flex items-center gap-2 font-bold">
+                        <span className="w-2.5 h-2.5 rounded-full bg-indigo-400" />
+                        Cash &amp; UPI Settlement
+                      </span>
+                      <span className="font-extrabold text-slate-400">Verified</span>
+                    </div>
+                  </div>
+                </div>
 
-        {/* FAQ Section */}
-        <section className="mt-24 max-w-3xl mx-auto">
-          <div className="text-center mb-6">
-            <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900">
-              Frequently Asked Questions
-            </h2>
-            <p className="text-xs sm:text-sm text-slate-500 mt-1">
-              Quick answers about trials, account access, and outlet plans.
-            </p>
-          </div>
-
-          <div className="space-y-3">
-            {FAQ_ITEMS.map((item, idx) => {
-              const isOpen = openFaqIndex === idx;
-              return (
-                <div
-                  key={item.q}
-                  className="bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden"
-                >
+                <div className="mt-5 pt-4 border-t border-slate-700/30">
                   <button
                     type="button"
-                    onClick={() => setOpenFaqIndex(isOpen ? null : idx)}
-                    className="w-full px-5 py-4 text-left flex items-center justify-between gap-3 hover:bg-slate-50/60 transition"
+                    onClick={handleOpenLoginModal}
+                    className="w-full py-2.5 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs sm:text-sm font-extrabold transition cursor-pointer"
                   >
-                    <span className="font-extrabold text-xs sm:text-sm text-slate-900">
-                      {item.q}
-                    </span>
-                    <ChevronDown
-                      className={`w-4 h-4 text-slate-500 shrink-0 transition-transform ${
-                        isOpen ? 'rotate-180 text-orange-600' : ''
-                      }`}
-                    />
+                    Sign In to Manage Outlets →
                   </button>
-                  {isOpen && (
-                    <div className="px-5 pb-4 text-xs text-slate-600 leading-relaxed border-t border-slate-100 pt-3">
-                      {item.a}
-                    </div>
-                  )}
                 </div>
-              );
-            })}
-          </div>
-        </section>
-      </main>
+              </div>
+            </div>
+          </section>
 
-      {/* Footer */}
-      <footer className="bg-white border-t border-slate-200">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-10 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6">
-          <div>
+          {/* Core Features & 3-Step Setup */}
+          <section id="features" className="space-y-6 scroll-mt-20">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-5">
+              <div
+                className={`p-5 sm:p-6 rounded-2xl border transition ${
+                  isDark
+                    ? 'bg-[#162038]/90 border-slate-800/90'
+                    : 'bg-white border-slate-200/90 shadow-xs'
+                }`}
+              >
+                <div className="w-11 h-11 rounded-xl bg-orange-500/15 text-orange-400 flex items-center justify-center mb-4">
+                  <QrCode className="w-5 h-5" />
+                </div>
+                <h3 className="font-extrabold text-base lg:text-lg">
+                  1. Auto Table QR &amp; Cart
+                </h3>
+                <p
+                  className={`text-xs lg:text-sm mt-1.5 leading-relaxed ${
+                    isDark ? 'text-slate-400' : 'text-slate-600'
+                  }`}
+                >
+                  Dedicated QR code for every table. Customers scan and order directly without
+                  installing an app.
+                </p>
+              </div>
+
+              <div
+                className={`p-5 sm:p-6 rounded-2xl border transition ${
+                  isDark
+                    ? 'bg-[#162038]/90 border-slate-800/90'
+                    : 'bg-white border-slate-200/90 shadow-xs'
+                }`}
+              >
+                <div className="w-11 h-11 rounded-xl bg-emerald-500/15 text-emerald-400 flex items-center justify-center mb-4">
+                  <ChefHat className="w-5 h-5" />
+                </div>
+                <h3 className="font-extrabold text-base lg:text-lg">
+                  2. Live Kitchen Display (KDS)
+                </h3>
+                <p
+                  className={`text-xs lg:text-sm mt-1.5 leading-relaxed ${
+                    isDark ? 'text-slate-400' : 'text-slate-600'
+                  }`}
+                >
+                  Get instant alerts and live KOT tickets on the kitchen screen as soon as an order
+                  arrives.
+                </p>
+              </div>
+
+              <div
+                className={`p-5 sm:p-6 rounded-2xl border transition ${
+                  isDark
+                    ? 'bg-[#162038]/90 border-slate-800/90'
+                    : 'bg-white border-slate-200/90 shadow-xs'
+                }`}
+              >
+                <div className="w-11 h-11 rounded-xl bg-indigo-500/15 text-indigo-400 flex items-center justify-center mb-4">
+                  <Receipt className="w-5 h-5" />
+                </div>
+                <h3 className="font-extrabold text-base lg:text-lg">
+                  3. Easy Menu &amp; Billing
+                </h3>
+                <p
+                  className={`text-xs lg:text-sm mt-1.5 leading-relaxed ${
+                    isDark ? 'text-slate-400' : 'text-slate-600'
+                  }`}
+                >
+                  Real-time dish availability toggle, Cash/UPI settlement, and daily sales tracking.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-5">
+              <div
+                className={`p-5 sm:p-6 rounded-2xl border ${
+                  isDark
+                    ? 'bg-[#141d33] border-slate-800/80'
+                    : 'bg-white border-slate-200/90 shadow-xs'
+                }`}
+              >
+                <span className="inline-block text-xs font-extrabold uppercase tracking-wider text-orange-400 bg-orange-500/15 px-3 py-0.5 rounded-full">
+                  Step 01
+                </span>
+                <h3 className="font-extrabold text-base lg:text-lg mt-3">
+                  Register &amp; Configure Tables
+                </h3>
+                <p
+                  className={`text-xs lg:text-sm mt-1.5 leading-relaxed ${
+                    isDark ? 'text-slate-400' : 'text-slate-600'
+                  }`}
+                >
+                  Create your restaurant account, set your login credentials &amp; passwords, and enter
+                  your table count.
+                </p>
+              </div>
+
+              <div
+                className={`p-5 sm:p-6 rounded-2xl border ${
+                  isDark
+                    ? 'bg-[#141d33] border-slate-800/80'
+                    : 'bg-white border-slate-200/90 shadow-xs'
+                }`}
+              >
+                <span className="inline-block text-xs font-extrabold uppercase tracking-wider text-orange-400 bg-orange-500/15 px-3 py-0.5 rounded-full">
+                  Step 02
+                </span>
+                <h3 className="font-extrabold text-base lg:text-lg mt-3">
+                  Share QR &amp; Open Kitchen Screen
+                </h3>
+                <p
+                  className={`text-xs lg:text-sm mt-1.5 leading-relaxed ${
+                    isDark ? 'text-slate-400' : 'text-slate-600'
+                  }`}
+                >
+                  Guests scan table QRs to browse and place orders while kitchen staff track KOTs
+                  live.
+                </p>
+              </div>
+
+              <div
+                className={`p-5 sm:p-6 rounded-2xl border ${
+                  isDark
+                    ? 'bg-[#141d33] border-slate-800/80'
+                    : 'bg-white border-slate-200/90 shadow-xs'
+                }`}
+              >
+                <span className="inline-block text-xs font-extrabold uppercase tracking-wider text-orange-400 bg-orange-500/15 px-3 py-0.5 rounded-full">
+                  Step 03
+                </span>
+                <h3 className="font-extrabold text-base lg:text-lg mt-3">
+                  Settle Bills &amp; Track Sales
+                </h3>
+                <p
+                  className={`text-xs lg:text-sm mt-1.5 leading-relaxed ${
+                    isDark ? 'text-slate-400' : 'text-slate-600'
+                  }`}
+                >
+                  Manage Cash/UPI payments, search invoices or UTRs, and monitor daily or multi-outlet
+                  sales.
+                </p>
+              </div>
+            </div>
+          </section>
+
+          {/* Pricing Section */}
+          <section id="pricing" className="scroll-mt-20 space-y-6">
+            <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+              <div>
+                <span
+                  className={`inline-flex items-center gap-1.5 text-xs font-extrabold px-3.5 py-1 rounded-full mb-2 ${
+                    isDark
+                      ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                      : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                  }`}
+                >
+                  <Sparkles className="w-3.5 h-3.5" /> Simple &amp; Transparent Plans
+                </span>
+                <h2 className="text-2xl sm:text-3xl font-extrabold">
+                  Choose the Best Plan for Your Restaurant
+                </h2>
+                <p
+                  className={`text-xs sm:text-sm lg:text-[15px] mt-1 ${
+                    isDark ? 'text-slate-400' : 'text-slate-600'
+                  }`}
+                >
+                  Select a plan to open registration, fill details, complete payment, and launch your
+                  dashboard.
+                </p>
+              </div>
+
+              <div
+                className={`inline-flex p-1 rounded-2xl border self-start md:self-auto shrink-0 max-w-full overflow-x-auto ${
+                  isDark
+                    ? 'bg-[#11192c] border-slate-700/80'
+                    : 'bg-slate-200/80 border-slate-300/70'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPricingTab('single');
+                    setPlanErrorMsg(null);
+                  }}
+                  className={`px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-extrabold flex items-center gap-2 transition cursor-pointer whitespace-nowrap shrink-0 ${
+                    pricingTab === 'single'
+                      ? 'bg-orange-600 text-white shadow-sm'
+                      : isDark
+                      ? 'text-slate-300 hover:text-white'
+                      : 'text-slate-700 hover:text-slate-900'
+                  }`}
+                >
+                  <Store className="w-4 h-4 shrink-0" />
+                  <span>Single Outlet</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPricingTab('multiple');
+                    setPlanErrorMsg(null);
+                  }}
+                  className={`px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-extrabold flex items-center gap-2 transition cursor-pointer whitespace-nowrap shrink-0 ${
+                    pricingTab === 'multiple'
+                      ? 'bg-orange-600 text-white shadow-sm'
+                      : isDark
+                      ? 'text-slate-300 hover:text-white'
+                      : 'text-slate-700 hover:text-slate-900'
+                  }`}
+                >
+                  <Building2 className="w-4 h-4 shrink-0" />
+                  <span>Multiple Outlets</span>
+                </button>
+              </div>
+            </div>
+
+            {planErrorMsg && (
+              <div className="bg-red-500/15 border border-red-500/40 text-red-400 px-4 py-3 rounded-2xl text-xs sm:text-sm font-bold">
+                {planErrorMsg}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5 gap-4">
+              {displayedPlans.map((plan) => {
+                const isLifetime = plan.id.includes('lifetime');
+                return (
+                  <div
+                    key={plan.id}
+                    className={`rounded-3xl p-5 flex flex-col justify-between transition relative border ${
+                      plan.popular
+                        ? isDark
+                          ? 'bg-[#1a2644] text-white border-2 border-orange-500 shadow-xl'
+                          : 'bg-slate-900 text-white border-2 border-orange-500 shadow-xl'
+                        : isLifetime
+                        ? isDark
+                          ? 'bg-[#1c1b29] text-white border-2 border-amber-500/60'
+                          : 'bg-gradient-to-b from-amber-50/80 to-white text-slate-900 border-2 border-amber-300 shadow-xs'
+                        : isDark
+                        ? 'bg-[#162038]/90 text-white border-slate-800/90 hover:border-orange-500/50'
+                        : 'bg-white text-slate-900 border-slate-200 shadow-xs hover:border-orange-300'
+                    }`}
+                  >
+                    {plan.popular && (
+                      <span className="absolute -top-3 left-1/2 -translate-x-1/2 bg-orange-600 text-white text-xs font-extrabold uppercase tracking-wider px-3 py-1 rounded-full shadow whitespace-nowrap">
+                        Most Popular
+                      </span>
+                    )}
+
+                    <div>
+                      <div className="flex items-center justify-between gap-1.5">
+                        <h3 className="text-base lg:text-lg font-extrabold">{plan.duration}</h3>
+                        {plan.badge && (
+                          <span
+                            className={`text-xs font-extrabold px-2.5 py-0.5 rounded-full whitespace-nowrap shrink-0 ${
+                              plan.popular
+                                ? 'bg-orange-500/20 text-orange-300'
+                                : isLifetime
+                                ? 'bg-amber-500/20 text-amber-300'
+                                : isDark
+                                ? 'bg-emerald-500/15 text-emerald-300'
+                                : 'bg-emerald-50 text-emerald-700'
+                            }`}
+                          >
+                            {plan.badge}
+                          </span>
+                        )}
+                      </div>
+                      <p
+                        className={`text-xs mt-0.5 ${
+                          plan.popular || isDark ? 'text-slate-400' : 'text-slate-500'
+                        }`}
+                      >
+                        {plan.subtitle}
+                      </p>
+
+                      <div className="mt-4 pb-4 border-b border-slate-700/30">
+                        <span className="text-2xl sm:text-3xl font-extrabold">{plan.price}</span>
+                        <span
+                          className={`block text-xs mt-1 ${
+                            plan.popular || isDark ? 'text-slate-400' : 'text-slate-500'
+                          }`}
+                        >
+                          {plan.perMonth || `${plan.duration} Plan`}
+                        </span>
+                      </div>
+
+                      <ul className="mt-4 space-y-2.5 text-xs lg:text-sm">
+                        {plan.features.map((feat) => (
+                          <li key={feat} className="flex items-start gap-2">
+                            <Check
+                              className={`w-4 h-4 shrink-0 mt-0.5 ${
+                                plan.popular ? 'text-orange-400' : 'text-emerald-400'
+                              }`}
+                            />
+                            <span
+                              className={
+                                plan.popular || isDark ? 'text-slate-200' : 'text-slate-600'
+                              }
+                            >
+                              {feat}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+
+                    <div className="mt-6 space-y-2">
+                      <button
+                        type="button"
+                        onClick={() => handleSelectPlanOpenRegistration(plan, pricingTab)}
+                        className={`w-full py-2.5 rounded-2xl text-xs sm:text-sm font-extrabold transition cursor-pointer ${
+                          plan.popular
+                            ? 'bg-orange-600 hover:bg-orange-700 text-white shadow-md'
+                            : isLifetime
+                            ? 'bg-amber-500 hover:bg-amber-600 text-slate-950'
+                            : isDark
+                            ? 'bg-slate-800 hover:bg-slate-700 text-white border border-slate-700'
+                            : 'bg-slate-900 hover:bg-slate-800 text-white'
+                        }`}
+                      >
+                        Select {plan.price} &amp; Sign Up →
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleOpenRegisterModal(
+                            `7-Day Trial • ${plan.duration} (${plan.price})`,
+                            pricingTab,
+                            plan.id,
+                            plan.amount,
+                            true
+                          )
+                        }
+                        className={`w-full py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+                          plan.popular || isDark
+                            ? 'text-slate-300 hover:text-white'
+                            : 'text-slate-500 hover:text-slate-900'
+                        }`}
+                      >
+                        Start 7-Day Free Trial
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Built For Every Food Business */}
+          <section className="space-y-4">
+            <h2 className="text-xl sm:text-2xl font-extrabold">Built for Every Food Business</h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+              <div
+                className={`p-5 rounded-2xl border ${
+                  isDark
+                    ? 'bg-[#162038]/90 border-slate-800/90'
+                    : 'bg-white border-slate-200/90 shadow-xs'
+                }`}
+              >
+                <div className="w-10 h-10 rounded-xl bg-amber-500/15 text-amber-400 flex items-center justify-center mb-3.5">
+                  <Coffee className="w-5 h-5" />
+                </div>
+                <h3 className="font-extrabold text-sm lg:text-base">Cafes &amp; Bakeries</h3>
+                <p
+                  className={`text-xs lg:text-sm mt-1.5 leading-relaxed ${
+                    isDark ? 'text-slate-400' : 'text-slate-600'
+                  }`}
+                >
+                  Fast table QR ordering, quick stock toggles, and smooth counter billing.
+                </p>
+              </div>
+
+              <div
+                className={`p-5 rounded-2xl border ${
+                  isDark
+                    ? 'bg-[#162038]/90 border-slate-800/90'
+                    : 'bg-white border-slate-200/90 shadow-xs'
+                }`}
+              >
+                <div className="w-10 h-10 rounded-xl bg-orange-500/15 text-orange-400 flex items-center justify-center mb-3.5">
+                  <Flame className="w-5 h-5" />
+                </div>
+                <h3 className="font-extrabold text-sm lg:text-base">QSR &amp; Fast Food</h3>
+                <p
+                  className={`text-xs lg:text-sm mt-1.5 leading-relaxed ${
+                    isDark ? 'text-slate-400' : 'text-slate-600'
+                  }`}
+                >
+                  Rapid kitchen ticket flow during peak rush hours without missed orders.
+                </p>
+              </div>
+
+              <div
+                className={`p-5 rounded-2xl border ${
+                  isDark
+                    ? 'bg-[#162038]/90 border-slate-800/90'
+                    : 'bg-white border-slate-200/90 shadow-xs'
+                }`}
+              >
+                <div className="w-10 h-10 rounded-xl bg-purple-500/15 text-purple-400 flex items-center justify-center mb-3.5">
+                  <Wine className="w-5 h-5" />
+                </div>
+                <h3 className="font-extrabold text-sm lg:text-base">Dine-In Restaurants</h3>
+                <p
+                  className={`text-xs lg:text-sm mt-1.5 leading-relaxed ${
+                    isDark ? 'text-slate-400' : 'text-slate-600'
+                  }`}
+                >
+                  Organized table-wise order tracking, digital receipts, and payment splits.
+                </p>
+              </div>
+
+              <div
+                className={`p-5 rounded-2xl border ${
+                  isDark
+                    ? 'bg-[#162038]/90 border-slate-800/90'
+                    : 'bg-white border-slate-200/90 shadow-xs'
+                }`}
+              >
+                <div className="w-10 h-10 rounded-xl bg-emerald-500/15 text-emerald-400 flex items-center justify-center mb-3.5">
+                  <Layers className="w-5 h-5" />
+                </div>
+                <h3 className="font-extrabold text-sm lg:text-base">Multi-Outlet Brands</h3>
+                <p
+                  className={`text-xs lg:text-sm mt-1.5 leading-relaxed ${
+                    isDark ? 'text-slate-400' : 'text-slate-600'
+                  }`}
+                >
+                  Centralized owner oversight across branches with individual branch passwords.
+                </p>
+              </div>
+            </div>
+          </section>
+
+          {/* FAQ Section */}
+          <section id="faq" className="scroll-mt-20 space-y-3 max-w-4xl">
+            <h2 className="text-xl sm:text-2xl font-extrabold">Frequently Asked Questions</h2>
+            <div className="space-y-2.5">
+              {FAQ_ITEMS.map((item, idx) => {
+                const isOpen = openFaqIndex === idx;
+                return (
+                  <div
+                    key={item.q}
+                    className={`rounded-2xl border overflow-hidden ${
+                      isDark
+                        ? 'bg-[#162038]/90 border-slate-800/90'
+                        : 'bg-white border-slate-200/90 shadow-xs'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setOpenFaqIndex(isOpen ? null : idx)}
+                      className="w-full px-5 py-4 text-left flex items-center justify-between gap-3 transition cursor-pointer"
+                    >
+                      <span className="font-extrabold text-sm lg:text-[15px]">{item.q}</span>
+                      <ChevronDown
+                        className={`w-4 h-4 text-orange-500 shrink-0 transition-transform ${
+                          isOpen ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </button>
+                    {isOpen && (
+                      <div
+                        className={`px-5 pb-4 text-xs lg:text-sm leading-relaxed border-t pt-3 ${
+                          isDark
+                            ? 'text-slate-300 border-slate-800'
+                            : 'text-slate-600 border-slate-100'
+                        }`}
+                      >
+                        {item.a}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Footer */}
+          <footer
+            className={`pt-6 border-t flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs lg:text-sm ${
+              isDark ? 'border-slate-800 text-slate-400' : 'border-slate-200 text-slate-500'
+            }`}
+          >
             <div className="flex items-center gap-2">
               <div className="bg-orange-600 text-white p-1.5 rounded-lg">
-                <UtensilsCrossed className="w-4 h-4" />
+                <ShoppingBag className="w-4 h-4" />
               </div>
-              <span className="text-base font-extrabold tracking-tight text-slate-900">
-                Restro<span className="text-orange-600">Sync</span>
-              </span>
+              <span className="font-extrabold">RestroSync</span>
+              <span>• Smart Restaurant POS, QR Table Ordering &amp; Live Kitchen Display</span>
             </div>
-            <p className="text-xs text-slate-500 mt-2">
-              Smart Restaurant POS, QR Table Ordering &amp; Live Kitchen Display.
-            </p>
-          </div>
 
-          <div className="flex flex-wrap items-center gap-4 text-xs font-bold text-slate-600">
-            <a href="#pricing" className="hover:text-orange-600 transition">
-              Plans &amp; Pricing
-            </a>
-            <button
-              type="button"
-              onClick={handleOpenLoginModal}
-              className="hover:text-orange-600 transition"
-            >
-              Login
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                handleOpenRegisterModal('7-Day Trial', 'single', '1_month', 599, true)
-              }
-              className="hover:text-orange-600 transition"
-            >
-              Sign Up
-            </button>
-          </div>
-        </div>
-      </footer>
+            <div className="flex flex-wrap items-center gap-4 font-bold">
+              <a href="#pricing" className="hover:text-orange-500 transition">
+                Plans &amp; Pricing
+              </a>
+              <button
+                type="button"
+                onClick={handleOpenLoginModal}
+                className="hover:text-orange-500 transition cursor-pointer"
+              >
+                Login
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  handleOpenRegisterModal('7-Day Trial', 'single', '1_month', 599, true)
+                }
+                className="hover:text-orange-500 transition cursor-pointer"
+              >
+                Sign Up
+              </button>
+            </div>
+          </footer>
+        </main>
+      </div>
 
-      {/* Account Login Modal (Direct Fields + Top-Left "Login as Super Admin" & Top-Right Toggle + Branch Picker Fallback) */}
+      {/* Account Login Modal (Theme-Aware Dark/Light + Transparent Inputs) */}
       {showLoginLookupModal && (
         <div
           onClick={() => !loggingInDirect && setShowLoginLookupModal(false)}
-          className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4 z-50 overscroll-contain"
+          className="fixed inset-0 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4 z-50 overscroll-contain"
         >
+          <style jsx>{`
+            .rs-login-input,
+            .rs-login-input:-webkit-autofill,
+            .rs-login-input:-webkit-autofill:hover,
+            .rs-login-input:-webkit-autofill:focus {
+              background: transparent !important;
+              background-color: transparent !important;
+              -webkit-box-shadow: 0 0 0 1000px transparent inset !important;
+              -webkit-text-fill-color: ${isDark ? '#ffffff' : '#0f172a'} !important;
+              color: ${isDark ? '#ffffff' : '#0f172a'} !important;
+              caret-color: ${isDark ? '#ffffff' : '#0f172a'} !important;
+              transition: background-color 5000s ease-in-out 0s;
+            }
+            .rs-login-input::placeholder {
+              color: ${isDark ? '#64748b' : '#94a3b8'} !important;
+              -webkit-text-fill-color: ${isDark ? '#64748b' : '#94a3b8'} !important;
+              opacity: 1;
+            }
+          `}</style>
+
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-3xl max-w-sm w-full p-5 sm:p-7 shadow-2xl relative text-center max-h-[92vh] overflow-y-auto overscroll-contain"
+            className={`rounded-3xl max-w-sm w-full p-5 sm:p-7 shadow-2xl relative text-center max-h-[92vh] overflow-y-auto overscroll-contain border transition-colors ${
+              isDark
+                ? 'bg-[#162038] text-slate-100 border-slate-700/80'
+                : 'bg-white text-slate-900 border-slate-200'
+            }`}
           >
             <button
               type="button"
               disabled={loggingInDirect}
               onClick={() => setShowLoginLookupModal(false)}
-              className="absolute right-4 top-4 p-2 rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-600 disabled:opacity-40 transition"
+              className={`absolute right-4 top-4 p-2 rounded-full disabled:opacity-40 transition ${
+                isDark
+                  ? 'text-slate-400 hover:bg-slate-800 hover:text-white'
+                  : 'text-slate-400 hover:bg-slate-100 hover:text-slate-600'
+              }`}
             >
               <X className="w-5 h-5" />
             </button>
@@ -2033,10 +2861,14 @@ export default function HomePage() {
               <div className="flex items-center gap-1.5 min-w-0">
                 <ShieldCheck
                   className={`w-4 h-4 shrink-0 ${
-                    isSuperAdminLoginToggle ? 'text-orange-600' : 'text-slate-400'
+                    isSuperAdminLoginToggle ? 'text-orange-500' : 'text-slate-400'
                   }`}
                 />
-                <span className="text-xs font-extrabold text-slate-800 truncate">
+                <span
+                  className={`text-xs font-extrabold truncate ${
+                    isDark ? 'text-slate-100' : 'text-slate-800'
+                  }`}
+                >
                   Login as Super Admin
                 </span>
               </div>
@@ -2054,7 +2886,11 @@ export default function HomePage() {
                   setLoginAccountPassword('');
                 }}
                 className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ${
-                  isSuperAdminLoginToggle ? 'bg-orange-600' : 'bg-slate-200'
+                  isSuperAdminLoginToggle
+                    ? 'bg-orange-600'
+                    : isDark
+                    ? 'bg-slate-700'
+                    : 'bg-slate-200'
                 }`}
               >
                 <span
@@ -2068,7 +2904,9 @@ export default function HomePage() {
             <div
               className={`w-12 h-12 rounded-2xl flex items-center justify-center mx-auto mb-3 ${
                 isSuperAdminLoginToggle
-                  ? 'bg-slate-900 text-amber-400'
+                  ? 'bg-slate-900 text-amber-400 border border-slate-700'
+                  : isDark
+                  ? 'bg-orange-500/15 text-orange-400 border border-orange-500/30'
                   : 'bg-orange-100 text-orange-600'
               }`}
             >
@@ -2079,14 +2917,18 @@ export default function HomePage() {
               )}
             </div>
 
-            <h3 className="text-lg font-extrabold text-slate-900">
+            <h3 className="text-lg font-extrabold">
               {candidateOutletsForPicker.length > 0
                 ? 'Select Outlet'
                 : isSuperAdminLoginToggle
                 ? 'Super Admin Login'
                 : 'Account Login'}
             </h3>
-            <p className="text-xs text-slate-500 mt-1">
+            <p
+              className={`text-xs mt-1 ${
+                isDark ? 'text-slate-400' : 'text-slate-500'
+              }`}
+            >
               {candidateOutletsForPicker.length > 0
                 ? 'Multiple outlets matched this password. Choose which outlet to open:'
                 : 'Enter your registered Email or Mobile Number and Password to sign in.'}
@@ -2106,17 +2948,21 @@ export default function HomePage() {
                         loginAccountPassword.trim()
                       );
                     }}
-                    className="w-full p-3.5 rounded-2xl border-2 border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 transition flex items-center justify-between gap-3"
+                    className={`w-full p-3.5 rounded-2xl border-2 hover:border-orange-500 transition flex items-center justify-between gap-3 ${
+                      isDark
+                        ? 'bg-[#11192c] border-slate-700 hover:bg-[#1a2644]'
+                        : 'bg-white border-slate-200 hover:bg-orange-50/50'
+                    }`}
                   >
                     <div className="min-w-0">
-                      <p className="font-extrabold text-sm text-slate-900 truncate">
+                      <p className="font-extrabold text-sm truncate">
                         {formatRestaurantDisplayName(out)}
                       </p>
-                      <p className="text-[11px] text-slate-500 mt-0.5">
+                      <p className="text-[11px] text-slate-400 mt-0.5">
                         {out.city} • {out.total_tables} Tables
                       </p>
                     </div>
-                    <ArrowRight className="w-4 h-4 text-orange-600 shrink-0" />
+                    <ArrowRight className="w-4 h-4 text-orange-500 shrink-0" />
                   </button>
                 ))}
 
@@ -2124,7 +2970,7 @@ export default function HomePage() {
                   <button
                     type="button"
                     onClick={() => setCandidateOutletsForPicker([])}
-                    className="text-xs font-bold text-slate-500 hover:text-slate-800 transition"
+                    className="text-xs font-bold text-slate-400 hover:text-orange-400 transition"
                   >
                     &larr; Back to Credentials
                   </button>
@@ -2137,11 +2983,21 @@ export default function HomePage() {
                 className="mt-5 space-y-3.5 text-left"
               >
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                  <label
+                    className={`block text-xs font-bold mb-1 ${
+                      isDark ? 'text-slate-300' : 'text-slate-700'
+                    }`}
+                  >
                     Email or Mobile Number *
                   </label>
-                  <div className="relative">
-                    <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <div
+                    className={`relative rounded-xl border transition ${
+                      isDark
+                        ? 'bg-[#11192c]/80 border-slate-700 focus-within:border-orange-500'
+                        : 'bg-transparent border-slate-200 focus-within:border-orange-500'
+                    }`}
+                  >
+                    <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
                       type="text"
                       autoFocus
@@ -2152,19 +3008,29 @@ export default function HomePage() {
                         setLoginLookupError('');
                       }}
                       placeholder="e.g. owner@restro.com or 98XXXXXXXX"
-                      className="w-full pl-10 pr-3.5 py-2.5 border border-slate-200 focus:border-orange-500 rounded-xl text-sm outline-none transition"
+                      className="rs-login-input appearance-none bg-transparent w-full pl-10 pr-3.5 py-2.5 rounded-xl text-sm font-medium outline-none"
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                  <label
+                    className={`block text-xs font-bold mb-1 ${
+                      isDark ? 'text-slate-300' : 'text-slate-700'
+                    }`}
+                  >
                     {isSuperAdminLoginToggle
                       ? 'Master or Branch Password *'
                       : 'Password *'}
                   </label>
-                  <div className="relative">
-                    <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <div
+                    className={`relative rounded-xl border transition ${
+                      isDark
+                        ? 'bg-[#11192c]/80 border-slate-700 focus-within:border-orange-500'
+                        : 'bg-transparent border-slate-200 focus-within:border-orange-500'
+                    }`}
+                  >
+                    <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
                       type="password"
                       required
@@ -2175,13 +3041,19 @@ export default function HomePage() {
                         setLoginLookupError('');
                       }}
                       placeholder="Enter your password"
-                      className="w-full pl-10 pr-3.5 py-2.5 border border-slate-200 focus:border-orange-500 rounded-xl text-sm outline-none transition"
+                      className="rs-login-input appearance-none bg-transparent w-full pl-10 pr-3.5 py-2.5 rounded-xl text-sm font-medium outline-none"
                     />
                   </div>
                 </div>
 
                 {loginLookupError && (
-                  <div className="text-xs font-bold text-red-600 bg-red-50 py-2.5 px-3 rounded-xl space-y-2 text-center">
+                  <div
+                    className={`text-xs font-bold py-2.5 px-3 rounded-xl space-y-2 text-center border ${
+                      isDark
+                        ? 'text-red-300 bg-red-500/15 border-red-500/30'
+                        : 'text-red-600 bg-red-50 border-red-200'
+                    }`}
+                  >
                     <p>{loginLookupError}</p>
                     {isSuperAdminLoginToggle && !loginMatchedLifetime && (
                       <button
@@ -2204,9 +3076,9 @@ export default function HomePage() {
                 <button
                   type="submit"
                   disabled={loggingInDirect}
-                  className={`w-full disabled:opacity-50 text-white font-extrabold py-3.5 rounded-2xl text-sm shadow-md transition ${
+                  className={`w-full disabled:opacity-50 text-white font-extrabold py-3.5 rounded-2xl text-sm shadow-md transition cursor-pointer ${
                     isSuperAdminLoginToggle
-                      ? 'bg-slate-900 hover:bg-slate-800'
+                      ? 'bg-slate-900 hover:bg-slate-800 border border-slate-700'
                       : 'bg-orange-600 hover:bg-orange-700'
                   }`}
                 >
@@ -2220,7 +3092,11 @@ export default function HomePage() {
                       setShowLoginLookupModal(false);
                       handleOpenRegisterModal('7-Day Trial', 'single', '1_month', 599, true);
                     }}
-                    className="text-xs font-bold text-slate-500 hover:text-orange-600 transition"
+                    className={`text-xs font-bold transition cursor-pointer ${
+                      isDark
+                        ? 'text-slate-400 hover:text-orange-400'
+                        : 'text-slate-500 hover:text-orange-600'
+                    }`}
                   >
                     New here? Sign Up for Free Trial &rarr;
                   </button>
@@ -2231,34 +3107,56 @@ export default function HomePage() {
         </div>
       )}
 
-      {/* Sign Up / Register Modal with Complete Details, Sticky Footer & Hidden Scrollbar */}
+      {/* Sign Up / Register Modal (Theme-Aware Dark/Light) */}
       {showRegisterModal && (
         <div
           onClick={() => !registering && setShowRegisterModal(false)}
-          className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 z-50 overscroll-contain"
+          className="fixed inset-0 bg-black/65 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 z-50 overscroll-contain"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-3xl max-w-md w-full shadow-2xl relative max-h-[92vh] flex flex-col overflow-hidden"
+            className={`rounded-3xl max-w-md w-full shadow-2xl relative max-h-[92vh] flex flex-col overflow-hidden border transition-colors ${
+              isDark
+                ? 'bg-[#162038] text-slate-100 border-slate-700/80'
+                : 'bg-white text-slate-900 border-slate-200'
+            }`}
           >
-            <div className="px-5 sm:px-7 pt-5 sm:pt-6 pb-3.5 border-b border-slate-100 shrink-0 relative text-center">
+            <div
+              className={`px-5 sm:px-7 pt-5 sm:pt-6 pb-3.5 border-b shrink-0 relative text-center ${
+                isDark ? 'border-slate-800' : 'border-slate-100'
+              }`}
+            >
               <button
                 type="button"
                 disabled={registering}
                 onClick={() => setShowRegisterModal(false)}
-                className="absolute right-4 top-4 p-2 rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-600 disabled:opacity-40 transition"
+                className={`absolute right-4 top-4 p-2 rounded-full disabled:opacity-40 transition ${
+                  isDark
+                    ? 'text-slate-400 hover:bg-slate-800 hover:text-white'
+                    : 'text-slate-400 hover:bg-slate-100 hover:text-slate-600'
+                }`}
               >
                 <X className="w-5 h-5" />
               </button>
 
-              <span className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-orange-700 bg-orange-50 border border-orange-200 px-3 py-1 rounded-full mb-2">
+              <span
+                className={`inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider px-3 py-1 rounded-full mb-2 border ${
+                  isDark
+                    ? 'text-orange-300 bg-orange-500/15 border-orange-500/30'
+                    : 'text-orange-700 bg-orange-50 border-orange-200'
+                }`}
+              >
                 <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />{' '}
                 {isTrialFlow ? '7-Day Free Trial' : selectedPlanLabel}
               </span>
-              <h3 className="text-lg sm:text-xl font-extrabold text-slate-900">
+              <h3 className="text-lg sm:text-xl font-extrabold">
                 Create Restaurant Account
               </h3>
-              <p className="text-xs text-slate-500 mt-0.5">
+              <p
+                className={`text-xs mt-0.5 ${
+                  isDark ? 'text-slate-400' : 'text-slate-500'
+                }`}
+              >
                 {isTrialFlow
                   ? '7-day free trial (1 per mobile). Login anytime with Email or Mobile.'
                   : 'Fill your details below, complete payment, and open your dashboard.'}
@@ -2272,7 +3170,11 @@ export default function HomePage() {
             >
               <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 sm:px-7 py-4 space-y-3.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  <label
+                    className={`block text-xs font-bold mb-1.5 ${
+                      isDark ? 'text-slate-300' : 'text-slate-700'
+                    }`}
+                  >
                     Restaurant Setup Type *
                   </label>
                   <div className="grid grid-cols-2 gap-2">
@@ -2287,13 +3189,13 @@ export default function HomePage() {
                       }}
                       className={`py-2.5 px-3 rounded-xl border text-xs font-extrabold transition ${
                         outletMode === 'single'
-                          ? 'bg-orange-50 border-orange-500 text-orange-700'
+                          ? isDark
+                            ? 'bg-orange-500/20 border-orange-500 text-orange-300'
+                            : 'bg-orange-50 border-orange-500 text-orange-700'
+                          : isDark
+                          ? 'bg-[#11192c] border-slate-700 text-slate-300 hover:bg-[#1a2644]'
                           : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-                      } ${
-                        isSingleLocked
-                          ? 'opacity-45 cursor-not-allowed bg-slate-100 text-slate-400 hover:bg-slate-100'
-                          : ''
-                      }`}
+                      } ${isSingleLocked ? 'opacity-45 cursor-not-allowed' : ''}`}
                     >
                       Single Outlet
                     </button>
@@ -2307,13 +3209,13 @@ export default function HomePage() {
                       }}
                       className={`py-2.5 px-3 rounded-xl border text-xs font-extrabold transition ${
                         outletMode === 'multiple'
-                          ? 'bg-orange-50 border-orange-500 text-orange-700'
+                          ? isDark
+                            ? 'bg-orange-500/20 border-orange-500 text-orange-300'
+                            : 'bg-orange-50 border-orange-500 text-orange-700'
+                          : isDark
+                          ? 'bg-[#11192c] border-slate-700 text-slate-300 hover:bg-[#1a2644]'
                           : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-                      } ${
-                        isMultipleLocked
-                          ? 'opacity-45 cursor-not-allowed bg-slate-100 text-slate-400 hover:bg-slate-100'
-                          : ''
-                      }`}
+                      } ${isMultipleLocked ? 'opacity-45 cursor-not-allowed' : ''}`}
                     >
                       Multiple Outlets
                     </button>
@@ -2321,7 +3223,11 @@ export default function HomePage() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                  <label
+                    className={`block text-xs font-bold mb-1 ${
+                      isDark ? 'text-slate-300' : 'text-slate-700'
+                    }`}
+                  >
                     Restaurant / Brand Name *
                   </label>
                   <div className="relative">
@@ -2332,7 +3238,11 @@ export default function HomePage() {
                       value={regName}
                       onChange={(e) => setRegName(e.target.value)}
                       placeholder="e.g. Spice Garden Cafe"
-                      className="w-full pl-10 pr-3.5 py-2.5 border border-slate-200 focus:border-orange-500 rounded-xl text-sm outline-none transition"
+                      className={`w-full pl-10 pr-3.5 py-2.5 border focus:border-orange-500 rounded-xl text-sm outline-none transition ${
+                        isDark
+                          ? 'bg-[#11192c] border-slate-700 text-white placeholder:text-slate-500'
+                          : 'bg-white border-slate-200 text-slate-900 placeholder:text-slate-400'
+                      }`}
                     />
                   </div>
                 </div>
@@ -2340,7 +3250,11 @@ export default function HomePage() {
                 {outletMode === 'multiple' && (
                   <>
                     <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                      <label
+                        className={`block text-xs font-bold mb-1 ${
+                          isDark ? 'text-slate-300' : 'text-slate-700'
+                        }`}
+                      >
                         1st Outlet / Location Name *
                       </label>
                       <div className="relative">
@@ -2351,13 +3265,21 @@ export default function HomePage() {
                           value={outletLabel}
                           onChange={(e) => setOutletLabel(e.target.value)}
                           placeholder="e.g. Location A (Vaishali Nagar)"
-                          className="w-full pl-10 pr-3.5 py-2.5 border border-orange-300 focus:border-orange-500 rounded-xl text-sm outline-none transition"
+                          className={`w-full pl-10 pr-3.5 py-2.5 border border-orange-400 focus:border-orange-500 rounded-xl text-sm outline-none transition ${
+                            isDark
+                              ? 'bg-[#11192c] text-white placeholder:text-slate-500'
+                              : 'bg-white text-slate-900 placeholder:text-slate-400'
+                          }`}
                         />
                       </div>
                     </div>
 
                     <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                      <label
+                        className={`block text-xs font-bold mb-1 ${
+                          isDark ? 'text-slate-300' : 'text-slate-700'
+                        }`}
+                      >
                         Malik Master Password (Min 4 Chars) *
                       </label>
                       <div className="relative">
@@ -2373,7 +3295,11 @@ export default function HomePage() {
                             setRegError('');
                           }}
                           placeholder="Master password for all outlets"
-                          className="w-full pl-10 pr-3.5 py-2.5 border border-orange-300 focus:border-orange-500 rounded-xl text-sm font-semibold outline-none transition"
+                          className={`w-full pl-10 pr-3.5 py-2.5 border border-orange-400 focus:border-orange-500 rounded-xl text-sm font-semibold outline-none transition ${
+                            isDark
+                              ? 'bg-[#11192c] text-white placeholder:text-slate-500'
+                              : 'bg-white text-slate-900 placeholder:text-slate-400'
+                          }`}
                         />
                       </div>
                     </div>
@@ -2382,7 +3308,11 @@ export default function HomePage() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                    <label
+                      className={`block text-xs font-bold mb-1 ${
+                        isDark ? 'text-slate-300' : 'text-slate-700'
+                      }`}
+                    >
                       City *
                     </label>
                     <div className="relative">
@@ -2393,13 +3323,21 @@ export default function HomePage() {
                         value={regCity}
                         onChange={(e) => setRegCity(e.target.value)}
                         placeholder="e.g. Jaipur"
-                        className="w-full pl-10 pr-3.5 py-2.5 border border-slate-200 focus:border-orange-500 rounded-xl text-sm outline-none transition"
+                        className={`w-full pl-10 pr-3.5 py-2.5 border focus:border-orange-500 rounded-xl text-sm outline-none transition ${
+                          isDark
+                            ? 'bg-[#11192c] border-slate-700 text-white placeholder:text-slate-500'
+                            : 'bg-white border-slate-200 text-slate-900 placeholder:text-slate-400'
+                        }`}
                       />
                     </div>
                   </div>
 
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                    <label
+                      className={`block text-xs font-bold mb-1 ${
+                        isDark ? 'text-slate-300' : 'text-slate-700'
+                      }`}
+                    >
                       Number of Tables *
                     </label>
                     <div className="relative">
@@ -2411,19 +3349,31 @@ export default function HomePage() {
                         required
                         value={regTables || ''}
                         onChange={(e) => setRegTables(parseInt(e.target.value, 10) || 0)}
-                        className="w-full pl-10 pr-3.5 py-2.5 border border-slate-200 focus:border-orange-500 rounded-xl text-sm outline-none transition"
+                        className={`w-full pl-10 pr-3.5 py-2.5 border focus:border-orange-500 rounded-xl text-sm outline-none transition ${
+                          isDark
+                            ? 'bg-[#11192c] border-slate-700 text-white placeholder:text-slate-500'
+                            : 'bg-white border-slate-200 text-slate-900 placeholder:text-slate-400'
+                        }`}
                       />
                     </div>
                   </div>
                 </div>
 
-                <div className="pt-1 border-t border-slate-100 space-y-3">
+                <div
+                  className={`pt-1 border-t space-y-3 ${
+                    isDark ? 'border-slate-800' : 'border-slate-100'
+                  }`}
+                >
                   <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
                     Login Credentials
                   </p>
 
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                    <label
+                      className={`block text-xs font-bold mb-1 ${
+                        isDark ? 'text-slate-300' : 'text-slate-700'
+                      }`}
+                    >
                       Owner Mobile Number (10-Digit) *
                     </label>
                     <div className="relative">
@@ -2439,13 +3389,21 @@ export default function HomePage() {
                           setRegError('');
                         }}
                         placeholder="10-digit mobile number"
-                        className="w-full pl-10 pr-3.5 py-2.5 border border-slate-200 focus:border-orange-500 rounded-xl text-sm outline-none transition"
+                        className={`w-full pl-10 pr-3.5 py-2.5 border focus:border-orange-500 rounded-xl text-sm outline-none transition ${
+                          isDark
+                            ? 'bg-[#11192c] border-slate-700 text-white placeholder:text-slate-500'
+                            : 'bg-white border-slate-200 text-slate-900 placeholder:text-slate-400'
+                        }`}
                       />
                     </div>
                   </div>
 
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                    <label
+                      className={`block text-xs font-bold mb-1 ${
+                        isDark ? 'text-slate-300' : 'text-slate-700'
+                      }`}
+                    >
                       Email Address *
                     </label>
                     <div className="relative">
@@ -2459,14 +3417,22 @@ export default function HomePage() {
                           setRegError('');
                         }}
                         placeholder="e.g. owner@restro.com"
-                        className="w-full pl-10 pr-3.5 py-2.5 border border-slate-200 focus:border-orange-500 rounded-xl text-sm outline-none transition"
+                        className={`w-full pl-10 pr-3.5 py-2.5 border focus:border-orange-500 rounded-xl text-sm outline-none transition ${
+                          isDark
+                            ? 'bg-[#11192c] border-slate-700 text-white placeholder:text-slate-500'
+                            : 'bg-white border-slate-200 text-slate-900 placeholder:text-slate-400'
+                        }`}
                       />
                     </div>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                      <label
+                        className={`block text-xs font-bold mb-1 ${
+                          isDark ? 'text-slate-300' : 'text-slate-700'
+                        }`}
+                      >
                         Password (Min 4 Chars) *
                       </label>
                       <div className="relative">
@@ -2482,13 +3448,21 @@ export default function HomePage() {
                             setRegError('');
                           }}
                           placeholder="Create password"
-                          className="w-full pl-9 pr-3 py-2.5 border border-slate-200 focus:border-orange-500 rounded-xl text-sm outline-none transition"
+                          className={`w-full pl-9 pr-3 py-2.5 border focus:border-orange-500 rounded-xl text-sm outline-none transition ${
+                            isDark
+                              ? 'bg-[#11192c] border-slate-700 text-white placeholder:text-slate-500'
+                              : 'bg-white border-slate-200 text-slate-900 placeholder:text-slate-400'
+                          }`}
                         />
                       </div>
                     </div>
 
                     <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                      <label
+                        className={`block text-xs font-bold mb-1 ${
+                          isDark ? 'text-slate-300' : 'text-slate-700'
+                        }`}
+                      >
                         Confirm Password *
                       </label>
                       <div className="relative">
@@ -2504,7 +3478,11 @@ export default function HomePage() {
                             setRegError('');
                           }}
                           placeholder="Re-enter password"
-                          className="w-full pl-9 pr-3 py-2.5 border border-slate-200 focus:border-orange-500 rounded-xl text-sm outline-none transition"
+                          className={`w-full pl-9 pr-3 py-2.5 border focus:border-orange-500 rounded-xl text-sm outline-none transition ${
+                            isDark
+                              ? 'bg-[#11192c] border-slate-700 text-white placeholder:text-slate-500'
+                              : 'bg-white border-slate-200 text-slate-900 placeholder:text-slate-400'
+                          }`}
                         />
                       </div>
                     </div>
@@ -2512,24 +3490,34 @@ export default function HomePage() {
                 </div>
 
                 {isPaidPlanSelected && (
-                  <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3 flex items-center justify-between gap-2 text-xs">
+                  <div
+                    className={`border rounded-2xl p-3 flex items-center justify-between gap-2 text-xs ${
+                      isDark
+                        ? 'bg-[#11192c] border-slate-700'
+                        : 'bg-slate-50 border-slate-200'
+                    }`}
+                  >
                     <div className="min-w-0">
-                      <p className="font-bold text-slate-700">Selected Plan</p>
-                      <p className="text-[11px] text-slate-500 truncate">
+                      <p className="font-bold">Selected Plan</p>
+                      <p className="text-[11px] text-slate-400 truncate">
                         {outletMode === 'multiple' ? 'Multiple Outlets' : 'Single Outlet'} •{' '}
                         {selectedPlanLabel}
                       </p>
                     </div>
-                    <span className="text-base font-extrabold text-orange-600 shrink-0">
+                    <span className="text-base font-extrabold text-orange-500 shrink-0">
                       ₹{selectedPlanAmount.toLocaleString('en-IN')}
                     </span>
                   </div>
                 )}
               </div>
 
-              <div className="px-5 sm:px-7 pt-3 pb-5 sm:pb-6 border-t border-slate-100 bg-white shrink-0 space-y-2.5">
+              <div
+                className={`px-5 sm:px-7 pt-3 pb-5 sm:pb-6 border-t shrink-0 space-y-2.5 ${
+                  isDark ? 'border-slate-800 bg-[#162038]' : 'border-slate-100 bg-white'
+                }`}
+              >
                 {regError && (
-                  <p className="text-xs font-bold text-red-600 bg-red-50 py-2 px-3 rounded-xl text-center">
+                  <p className="text-xs font-bold text-red-400 bg-red-500/15 border border-red-500/30 py-2 px-3 rounded-xl text-center">
                     {regError}
                   </p>
                 )}
@@ -2537,7 +3525,7 @@ export default function HomePage() {
                 <button
                   type="submit"
                   disabled={registering}
-                  className="w-full bg-orange-600 hover:bg-orange-700 disabled:bg-orange-300 text-white font-extrabold py-3.5 rounded-2xl text-sm shadow-md transition"
+                  className="w-full bg-orange-600 hover:bg-orange-700 disabled:bg-orange-400 text-white font-extrabold py-3.5 rounded-2xl text-sm shadow-md transition cursor-pointer"
                 >
                   {registering
                     ? isPaidPlanSelected
@@ -2561,17 +3549,21 @@ export default function HomePage() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-3xl max-w-md w-full p-5 sm:p-6 shadow-2xl border border-red-200 text-center space-y-4 max-h-[90vh] overflow-y-auto overscroll-contain"
+            className={`rounded-3xl max-w-md w-full p-5 sm:p-6 shadow-2xl border text-center space-y-4 max-h-[90vh] overflow-y-auto overscroll-contain ${
+              isDark
+                ? 'bg-[#162038] text-slate-100 border-red-500/40'
+                : 'bg-white text-slate-900 border-red-200'
+            }`}
           >
-            <div className="w-12 h-12 rounded-2xl bg-red-100 text-red-600 flex items-center justify-center mx-auto">
+            <div className="w-12 h-12 rounded-2xl bg-red-500/15 text-red-400 flex items-center justify-center mx-auto">
               <AlertTriangle className="w-6 h-6" />
             </div>
 
             <div>
-              <h3 className="text-lg font-extrabold text-slate-900">
+              <h3 className="text-lg font-extrabold">
                 Outlet Limit Exceeded for This Number
               </h3>
-              <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">
+              <p className="text-xs text-slate-400 mt-1.5 leading-relaxed">
                 Mobile number <strong>{limitDialog.phone}</strong> already has{' '}
                 <strong>{limitDialog.existingCount}</strong> outlet(s). Selected plan{' '}
                 <strong>{limitDialog.planLabel}</strong> allows up to{' '}
@@ -2583,7 +3575,11 @@ export default function HomePage() {
               <button
                 type="button"
                 onClick={() => setLimitDialog((prev) => ({ ...prev, open: false }))}
-                className="flex-1 py-2.5 px-4 rounded-xl border border-slate-200 text-xs font-extrabold text-slate-700 hover:bg-slate-50 transition"
+                className={`flex-1 py-2.5 px-4 rounded-xl border text-xs font-extrabold transition ${
+                  isDark
+                    ? 'border-slate-700 text-slate-200 hover:bg-slate-800'
+                    : 'border-slate-200 text-slate-700 hover:bg-slate-50'
+                }`}
               >
                 Close
               </button>
@@ -2609,21 +3605,25 @@ export default function HomePage() {
       {selectedRestaurant && (
         <div
           onClick={handleClosePinModal}
-          className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4 z-50 overscroll-contain"
+          className="fixed inset-0 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4 z-50 overscroll-contain"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-3xl max-w-sm w-full p-5 sm:p-7 shadow-2xl relative text-center max-h-[92vh] overflow-y-auto overscroll-contain"
+            className={`rounded-3xl max-w-sm w-full p-5 sm:p-7 shadow-2xl relative text-center max-h-[92vh] overflow-y-auto overscroll-contain border ${
+              isDark
+                ? 'bg-[#162038] text-slate-100 border-slate-700/80'
+                : 'bg-white text-slate-900 border-slate-200'
+            }`}
           >
             <button
               type="button"
               onClick={handleClosePinModal}
-              className="absolute right-4 top-4 p-2 rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-600 transition"
+              className="absolute right-4 top-4 p-2 rounded-full text-slate-400 hover:bg-slate-800/40 transition"
             >
               <X className="w-5 h-5" />
             </button>
 
-            <div className="w-12 h-12 rounded-2xl bg-orange-100 text-orange-600 flex items-center justify-center mx-auto mb-3">
+            <div className="w-12 h-12 rounded-2xl bg-orange-500/15 text-orange-400 flex items-center justify-center mx-auto mb-3">
               {isForgotMode ? (
                 <KeyRound className="w-6 h-6" />
               ) : loginStep === 'malik_master' ? (
@@ -2633,20 +3633,20 @@ export default function HomePage() {
               )}
             </div>
 
-            <h3 className="text-lg font-extrabold text-slate-900 break-words px-4">
+            <h3 className="text-lg font-extrabold break-words px-4">
               {formatRestaurantDisplayName(selectedRestaurant)}
             </h3>
-            <p className="text-xs text-slate-500 mt-0.5">{selectedRestaurant.city}</p>
+            <p className="text-xs text-slate-400 mt-0.5">{selectedRestaurant.city}</p>
 
             {isSelectedLifetimePlan && (
-              <span className="inline-flex items-center gap-1 mt-2 text-[11px] font-extrabold text-amber-900 bg-amber-100 border border-amber-300 px-3 py-0.5 rounded-full">
-                <Crown className="w-3 h-3 text-amber-700" /> Lifetime Plan Active
+              <span className="inline-flex items-center gap-1 mt-2 text-[11px] font-extrabold text-amber-300 bg-amber-500/15 border border-amber-500/30 px-3 py-0.5 rounded-full">
+                <Crown className="w-3 h-3" /> Lifetime Plan Active
               </span>
             )}
 
             {isSelectedMultiOutlet && loginStep === 'choose_role' && !isForgotMode ? (
               <div className="mt-5 space-y-3 text-left">
-                <p className="text-xs text-slate-500 text-center">
+                <p className="text-xs text-slate-400 text-center">
                   Select how you want to login:
                 </p>
 
@@ -2656,17 +3656,21 @@ export default function HomePage() {
                     setLoginStep('branch_pin');
                     setErrorMsg('');
                   }}
-                  className="w-full p-4 rounded-2xl border-2 border-slate-200 hover:border-orange-500 hover:bg-orange-50/50 transition flex items-center justify-between gap-3"
+                  className={`w-full p-4 rounded-2xl border-2 hover:border-orange-500 transition flex items-center justify-between gap-3 ${
+                    isDark
+                      ? 'bg-[#11192c] border-slate-700'
+                      : 'bg-white border-slate-200 hover:bg-orange-50/50'
+                  }`}
                 >
                   <div className="min-w-0">
-                    <p className="font-extrabold text-sm text-slate-900">
+                    <p className="font-extrabold text-sm">
                       Branch Manager / Staff
                     </p>
-                    <p className="text-[11px] text-slate-500 mt-0.5">
+                    <p className="text-[11px] text-slate-400 mt-0.5">
                       Login with 6-digit Branch or Staff PIN
                     </p>
                   </div>
-                  <ArrowRight className="w-4 h-4 text-orange-600 shrink-0" />
+                  <ArrowRight className="w-4 h-4 text-orange-500 shrink-0" />
                 </button>
 
                 <button
@@ -2675,7 +3679,7 @@ export default function HomePage() {
                     setLoginStep('malik_master');
                     setErrorMsg('');
                   }}
-                  className="w-full p-4 rounded-2xl border-2 border-slate-900 bg-slate-900 text-white hover:bg-slate-800 transition flex items-center justify-between gap-3"
+                  className="w-full p-4 rounded-2xl border-2 border-slate-700 bg-slate-900 text-white hover:bg-slate-800 transition flex items-center justify-between gap-3"
                 >
                   <div className="min-w-0">
                     <p className="font-extrabold text-sm">Outlets Owner</p>
@@ -2692,13 +3696,13 @@ export default function HomePage() {
                 autoComplete="off"
                 className="mt-5 space-y-3.5 text-left"
               >
-                <p className="text-xs text-slate-500 text-center">
+                <p className="text-xs text-slate-400 text-center">
                   Verify your registered <strong>Owner Mobile Number</strong> to set a new
                   6-digit <strong>{activeResetLabel} PIN</strong>.
                 </p>
 
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                  <label className="block text-[11px] font-bold text-slate-400 mb-1">
                     Registered Owner Mobile Number
                   </label>
                   <div className="relative">
@@ -2713,13 +3717,13 @@ export default function HomePage() {
                         setRecoveryPhone(e.target.value.replace(/\D/g, '').slice(0, 10))
                       }
                       placeholder="10-digit mobile number"
-                      className="w-full pl-9 pr-3 py-2.5 border border-slate-200 focus:border-orange-500 rounded-xl text-sm outline-none transition"
+                      className="w-full pl-9 pr-3 py-2.5 bg-white text-slate-900 border border-slate-200 focus:border-orange-500 rounded-xl text-sm outline-none transition"
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                  <label className="block text-[11px] font-bold text-slate-400 mb-1">
                     Set New 6-Digit {activeResetLabel} PIN
                   </label>
                   <div className="relative">
@@ -2735,19 +3739,19 @@ export default function HomePage() {
                         setNewPin(e.target.value.replace(/\D/g, '').slice(0, 6))
                       }
                       placeholder="••••••"
-                      className="w-full pl-9 pr-3 py-2.5 border border-slate-200 focus:border-orange-500 rounded-xl text-sm font-bold tracking-widest outline-none transition"
+                      className="w-full pl-9 pr-3 py-2.5 bg-white text-slate-900 border border-slate-200 focus:border-orange-500 rounded-xl text-sm font-bold tracking-widest outline-none transition"
                     />
                   </div>
                 </div>
 
                 {errorMsg && (
-                  <p className="text-xs font-bold text-red-600 bg-red-50 py-2 px-3 rounded-xl text-center">
+                  <p className="text-xs font-bold text-red-400 bg-red-500/15 py-2 px-3 rounded-xl text-center">
                     {errorMsg}
                   </p>
                 )}
 
                 {resetSuccessMsg && (
-                  <p className="text-xs font-bold text-emerald-700 bg-emerald-50 py-2 px-3 rounded-xl flex items-center justify-center gap-1.5">
+                  <p className="text-xs font-bold text-emerald-400 bg-emerald-500/15 py-2 px-3 rounded-xl flex items-center justify-center gap-1.5">
                     <CheckCircle2 className="w-4 h-4 shrink-0" /> {resetSuccessMsg}
                   </p>
                 )}
@@ -2755,7 +3759,7 @@ export default function HomePage() {
                 <button
                   type="submit"
                   disabled={resettingPin}
-                  className="w-full bg-slate-900 hover:bg-slate-800 disabled:bg-slate-400 text-white font-extrabold py-3 rounded-2xl text-sm shadow-md transition"
+                  className="w-full bg-orange-600 hover:bg-orange-700 disabled:bg-slate-600 text-white font-extrabold py-3 rounded-2xl text-sm shadow-md transition"
                 >
                   {resettingPin
                     ? `Updating ${activeResetLabel} PIN...`
@@ -2769,7 +3773,7 @@ export default function HomePage() {
                       setIsForgotMode(false);
                       setErrorMsg('');
                     }}
-                    className="text-xs font-bold text-slate-500 hover:text-slate-800 transition"
+                    className="text-xs font-bold text-slate-400 hover:text-white transition"
                   >
                     &larr; Back to PIN Login
                   </button>
@@ -2781,7 +3785,7 @@ export default function HomePage() {
                 autoComplete="off"
                 className="mt-5 space-y-4"
               >
-                <label className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+                <label className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
                   {isSettingMalikPass
                     ? 'Set Malik Master Password (min 4 chars)'
                     : 'Enter Malik Master Password'}
@@ -2796,11 +3800,11 @@ export default function HomePage() {
                     setErrorMsg('');
                   }}
                   placeholder="Enter master password"
-                  className="w-full text-center text-base font-extrabold py-3 px-4 border-2 border-slate-200 focus:border-slate-900 rounded-2xl outline-none transition"
+                  className="w-full text-center text-base font-extrabold py-3 px-4 bg-white text-slate-900 border-2 border-slate-200 focus:border-orange-500 rounded-2xl outline-none transition"
                 />
 
                 {errorMsg && (
-                  <div className="text-xs font-bold text-red-600 bg-red-50 py-2.5 px-3 rounded-xl space-y-2">
+                  <div className="text-xs font-bold text-red-400 bg-red-500/15 py-2.5 px-3 rounded-xl space-y-2">
                     <p>{errorMsg}</p>
                     {!isSelectedLifetimePlan && (
                       <button
@@ -2823,7 +3827,7 @@ export default function HomePage() {
                 <button
                   type="submit"
                   disabled={verifying}
-                  className="w-full bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white font-extrabold py-3.5 rounded-2xl text-sm shadow-md transition"
+                  className="w-full bg-orange-600 hover:bg-orange-700 disabled:opacity-50 text-white font-extrabold py-3.5 rounded-2xl text-sm shadow-md transition"
                 >
                   {verifying
                     ? 'Opening Dashboard...'
@@ -2839,7 +3843,7 @@ export default function HomePage() {
                       setLoginStep('choose_role');
                       setErrorMsg('');
                     }}
-                    className="text-xs font-bold text-slate-500 hover:text-slate-800 transition"
+                    className="text-xs font-bold text-slate-400 hover:text-white transition"
                   >
                     &larr; Switch Login Type
                   </button>
@@ -2861,11 +3865,11 @@ export default function HomePage() {
                   value={pin}
                   onChange={(e) => handlePinChange(e.target.value)}
                   placeholder="••••••"
-                  className="w-full text-center text-2xl tracking-[0.45em] sm:tracking-[0.65em] font-extrabold py-3.5 px-3 border-2 border-slate-200 focus:border-orange-500 rounded-2xl outline-none transition"
+                  className="w-full text-center text-2xl tracking-[0.45em] sm:tracking-[0.65em] font-extrabold py-3.5 px-3 bg-white text-slate-900 border-2 border-slate-200 focus:border-orange-500 rounded-2xl outline-none transition"
                 />
 
                 {errorMsg && (
-                  <div className="text-xs font-bold text-red-600 bg-red-50 py-2.5 px-3 rounded-xl space-y-2">
+                  <div className="text-xs font-bold text-red-400 bg-red-500/15 py-2.5 px-3 rounded-xl space-y-2">
                     <p>{errorMsg}</p>
                     {!isSelectedLifetimePlan && (
                       <button
@@ -2888,7 +3892,7 @@ export default function HomePage() {
                 <button
                   type="submit"
                   disabled={pin.length !== 6 || verifying}
-                  className="w-full bg-orange-600 hover:bg-orange-700 disabled:bg-orange-300 text-white font-extrabold py-3.5 rounded-2xl text-sm shadow-md transition"
+                  className="w-full bg-orange-600 hover:bg-orange-700 disabled:bg-orange-400 text-white font-extrabold py-3.5 rounded-2xl text-sm shadow-md transition"
                 >
                   {verifying ? 'Checking PIN...' : 'Unlock Dashboard'}
                 </button>
@@ -2897,14 +3901,14 @@ export default function HomePage() {
                   <button
                     type="button"
                     onClick={() => handleStartForgotMode('owner')}
-                    className="text-xs font-bold text-slate-500 hover:text-orange-600 transition"
+                    className="text-xs font-bold text-slate-400 hover:text-orange-400 transition"
                   >
                     Forgot Branch PIN? Reset Here &rarr;
                   </button>
                   <button
                     type="button"
                     onClick={() => handleStartForgotMode('staff')}
-                    className="text-xs font-bold text-slate-500 hover:text-orange-600 transition"
+                    className="text-xs font-bold text-slate-400 hover:text-orange-400 transition"
                   >
                     Forgot Staff PIN? Reset Here &rarr;
                   </button>
@@ -2915,7 +3919,7 @@ export default function HomePage() {
                         setLoginStep('choose_role');
                         setErrorMsg('');
                       }}
-                      className="text-xs font-bold text-slate-500 hover:text-slate-800 transition mt-1"
+                      className="text-xs font-bold text-slate-400 hover:text-white transition mt-1"
                     >
                       &larr; Switch Login Type
                     </button>
